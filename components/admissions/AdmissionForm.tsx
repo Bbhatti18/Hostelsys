@@ -65,6 +65,15 @@ type ResidentForm = {
   cnic: string;
 };
 
+type ArchivedResidentMatch = {
+  id: string;
+  fullName: string;
+  cnic: string;
+  email: string;
+  phone?: string;
+  residentCode?: string;
+};
+
 const emptyResidentForm: ResidentForm = {
   fullName: "",
   fatherName: "",
@@ -126,6 +135,8 @@ export default function AdmissionForm({
     useState<ResidentForm>(emptyResidentForm);
   const [savingResident, setSavingResident] = useState(false);
   const [residentError, setResidentError] = useState("");
+  const [archivedPrompt, setArchivedPrompt] =
+    useState<ArchivedResidentMatch | null>(null);
   const [communicationChannels, setCommunicationChannels] =
     useState<NotificationChannel[]>(["email", "whatsapp"]);
 
@@ -292,10 +303,10 @@ export default function AdmissionForm({
     setShowResidentModal(false);
     setResidentError("");
     setResidentForm(emptyResidentForm);
+    setArchivedPrompt(null);
   }
 
-  async function saveResident(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function executeSaveResident(archivedTargetId?: string) {
     setSavingResident(true);
     setResidentError("");
 
@@ -317,66 +328,73 @@ export default function AdmissionForm({
       return;
     }
 
+    const isReEnrollment = Boolean(archivedTargetId);
+    const now = new Date().toISOString();
+
     try {
-      const { data: residentRows, error: duplicateError } = await supabase
-        .from("residents")
-        .select("id, email, phone, cnic");
+      const payload: Record<string, unknown> = {
+        full_name: fullName,
+        father_name: fatherName || null,
+        phone,
+        email,
+        cnic,
+        status: RESIDENT_STATUS.INACTIVE,
+        updated_at: now,
+      };
 
-      if (duplicateError) {
-        throw new Error(
-          getSupabaseErrorMessage(
-            duplicateError,
-            "Unable to verify resident details. Please try again.",
-          ),
-        );
+      if (!isReEnrollment) {
+        payload.resident_code = createResidentCode();
+        payload.created_at = now;
       }
 
-      const duplicate = ((residentRows ?? []) as Pick<
-        Resident,
-        "id" | "email" | "phone" | "cnic"
-      >[]).some(
-        (resident) =>
-          normalizeEmail(resident.email) === email ||
-          normalizePhone(resident.phone) === normalizePhone(phone) ||
-          normalizeIdentity(resident.cnic) === normalizeIdentity(cnic),
-      );
+      let savedResident: Resident | null = null;
 
-      if (duplicate) {
-        throw new Error(
-          "A resident with the same email, phone, or CNIC already exists.",
-        );
-      }
+      if (isReEnrollment && archivedTargetId) {
+        const { data, error: updateError } = await supabase
+          .from("residents")
+          .update(payload)
+          .eq("id", archivedTargetId)
+          .select("id, resident_code, full_name, phone, email, cnic, status")
+          .single();
 
-      const now = new Date().toISOString();
-      const { data: newResident, error: insertError } = await supabase
-        .from("residents")
-        .insert({
-          resident_code: createResidentCode(),
-          full_name: fullName,
-          father_name: fatherName || null,
-          phone,
-          email,
-          cnic,
-          status: RESIDENT_STATUS.INACTIVE,
-          created_at: now,
-          updated_at: now,
-        })
-        .select("id, resident_code, full_name, phone, email, cnic, status")
-        .single();
+        if (updateError || !data) {
+          throw new Error(
+            getSupabaseErrorMessage(
+              updateError,
+              "Resident could not be updated. Please try again.",
+              "A resident with the same email, phone, or CNIC already exists.",
+            ),
+          );
+        }
+        savedResident = data as Resident;
 
-      if (insertError || !newResident) {
-        throw new Error(
-          getSupabaseErrorMessage(
-            insertError,
-            "Resident could not be saved. Please try again.",
-            "A resident with the same email, phone, or CNIC already exists.",
-          ),
-        );
+        // Clear stale profile completion flags for re-enrolled resident
+        await supabase
+          .from("resident_profile_completions")
+          .delete()
+          .eq("resident_id", archivedTargetId);
+      } else {
+        const { data, error: insertError } = await supabase
+          .from("residents")
+          .insert(payload)
+          .select("id, resident_code, full_name, phone, email, cnic, status")
+          .single();
+
+        if (insertError || !data) {
+          throw new Error(
+            getSupabaseErrorMessage(
+              insertError,
+              "Resident could not be saved. Please try again.",
+              "A resident with the same email, phone, or CNIC already exists.",
+            ),
+          );
+        }
+        savedResident = data as Resident;
       }
 
       let loginMessage = "";
       try {
-        const login = await ensureResidentLogin(String(newResident.id));
+        const login = await ensureResidentLogin(String(savedResident.id));
         loginMessage = login.created
           ? ` Portal login: ${login.email} | One-time temporary password: ${login.temporaryPassword} (${login.emailSent ? "Credentials sent via email" : "Provide to resident now; not stored in database"}).`
           : ` A portal login already exists for ${login.email}.`;
@@ -387,13 +405,16 @@ export default function AdmissionForm({
       }
 
       const refreshedResidents = await loadResidents();
-      if (!refreshedResidents.some((resident) => resident.id === newResident.id)) {
-        setResidents((current) => [...current, newResident as Resident]);
+      if (!refreshedResidents.some((resident) => resident.id === savedResident.id)) {
+        setResidents((current) => [...current, savedResident as Resident]);
       }
-      setResidentId(String(newResident.id));
+      setResidentId(String(savedResident.id));
       setResidentForm(emptyResidentForm);
+      setArchivedPrompt(null);
       setShowResidentModal(false);
-      setMessage(`${newResident.full_name} was added and selected.${loginMessage}`);
+      setMessage(
+        `${savedResident.full_name} was ${isReEnrollment ? "re-added with fresh data" : "added"} and selected.${loginMessage}`,
+      );
     } catch (saveError) {
       setResidentError(
         saveError instanceof Error
@@ -401,6 +422,84 @@ export default function AdmissionForm({
           : "Unable to save resident.",
       );
     } finally {
+      setSavingResident(false);
+    }
+  }
+
+  async function saveResident(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSavingResident(true);
+    setResidentError("");
+    setArchivedPrompt(null);
+
+    const fullName = residentForm.fullName.trim();
+    const phone = residentForm.phone.trim();
+    const email = residentForm.email.trim().toLowerCase();
+    const cnic = residentForm.cnic.trim();
+
+    if (!fullName || !phone || !email || !cnic) {
+      setResidentError("Full name, phone, email, and CNIC are required.");
+      setSavingResident(false);
+      return;
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setResidentError("Enter a valid email address.");
+      setSavingResident(false);
+      return;
+    }
+
+    try {
+      const { data: residentRows, error: duplicateError } = await supabase
+        .from("residents")
+        .select("id, resident_code, full_name, email, phone, cnic, status");
+
+      if (duplicateError) {
+        throw new Error(
+          getSupabaseErrorMessage(
+            duplicateError,
+            "Unable to verify resident details. Please try again.",
+          ),
+        );
+      }
+
+      const normalizedEmailVal = email;
+      const normalizedPhoneVal = normalizePhone(phone);
+      const normalizedCnicVal = normalizeIdentity(cnic);
+
+      const duplicate = ((residentRows ?? []) as Resident[]).find(
+        (resident) =>
+          (normalizedEmailVal && normalizeEmail(resident.email) === normalizedEmailVal) ||
+          (normalizedPhoneVal && normalizePhone(resident.phone) === normalizedPhoneVal) ||
+          (normalizedCnicVal && normalizeIdentity(resident.cnic) === normalizedCnicVal),
+      );
+
+      if (duplicate) {
+        if (duplicate.status === "Archived") {
+          setArchivedPrompt({
+            id: String(duplicate.id),
+            fullName: duplicate.full_name || "Resident",
+            cnic: duplicate.cnic || "",
+            email: duplicate.email || "",
+            phone: duplicate.phone || "",
+            residentCode: duplicate.resident_code || "",
+          });
+          setSavingResident(false);
+          return;
+        }
+
+        throw new Error(
+          "A resident with the same email, phone, or CNIC already exists.",
+        );
+      }
+
+      await executeSaveResident();
+    } catch (saveError) {
+      setResidentError(
+        saveError instanceof Error
+          ? saveError.message
+          : "Unable to save resident.",
+      );
       setSavingResident(false);
     }
   }
@@ -798,17 +897,19 @@ export default function AdmissionForm({
                   id="new-resident-title"
                   className="text-2xl font-bold text-slate-900"
                 >
-                  Add New Resident
+                  {archivedPrompt ? "Re-add Deleted Resident" : "Add New Resident"}
                 </h3>
                 <p className="mt-1 text-sm text-slate-500">
-                  The new resident will be selected automatically.
+                  {archivedPrompt
+                    ? "A previously deleted / archived resident record matches the details entered."
+                    : "The new resident will be selected automatically."}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={closeResidentModal}
                 disabled={savingResident}
-                className="rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-600"
+                className="rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-600 hover:bg-slate-50"
               >
                 Close
               </button>
@@ -820,56 +921,131 @@ export default function AdmissionForm({
               </div>
             )}
 
-            <form onSubmit={saveResident} className="space-y-5">
-              <div className="grid gap-4 sm:grid-cols-2">
-                {(
-                  [
-                    ["fullName", "Full Name *", "text"],
-                    ["fatherName", "Father Name", "text"],
-                    ["phone", "Phone *", "tel"],
-                    ["email", "Email *", "email"],
-                    ["cnic", "CNIC *", "text"],
-                  ] as const
-                ).map(([field, label, type]) => (
-                  <label key={field}>
-                    <span className="mb-2 block text-sm font-semibold text-slate-700">
-                      {label}
-                    </span>
-                    <input
-                      required={label.endsWith("*")}
-                      type={type}
-                      value={residentForm[field]}
-                      onChange={(event) =>
-                        setResidentForm((current) => ({
-                          ...current,
-                          [field]: event.target.value,
-                        }))
-                      }
-                      className={inputClass}
-                      disabled={savingResident}
-                    />
-                  </label>
-                ))}
-              </div>
+            {archivedPrompt ? (
+              <div className="space-y-4">
+                <div className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700 font-bold text-lg">
+                    !
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-bold text-slate-900">Archived Record Found</h4>
+                    <p className="mt-0.5 text-xs text-slate-600">
+                      A deleted resident record matches the information you entered. You can restore this resident with your newly entered details.
+                    </p>
+                  </div>
+                </div>
 
-              <div className="flex flex-col-reverse gap-3 border-t border-slate-200 pt-5 sm:flex-row sm:justify-end">
-                <button
-                  type="button"
-                  onClick={closeResidentModal}
-                  disabled={savingResident}
-                  className="rounded-xl border border-slate-300 px-5 py-2.5 text-sm font-semibold text-slate-700"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingResident}
-                  className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60"
-                >
-                  {savingResident ? "Saving Resident..." : "Save Resident"}
-                </button>
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs sm:text-sm text-slate-700 space-y-2">
+                  <div className="flex justify-between items-center">
+                    <span className="text-slate-500">Previous Name:</span>
+                    <span className="font-semibold text-slate-900">{archivedPrompt.fullName}</span>
+                  </div>
+                  {archivedPrompt.cnic && (
+                    <div className="flex justify-between items-center">
+                      <span className="text-slate-500">CNIC / Passport:</span>
+                      <span className="font-mono text-slate-800">{archivedPrompt.cnic}</span>
+                    </div>
+                  )}
+                  {archivedPrompt.email && (
+                    <div className="flex justify-between items-center">
+                      <span className="text-slate-500">Email:</span>
+                      <span className="font-medium text-slate-800">{archivedPrompt.email}</span>
+                    </div>
+                  )}
+                  {archivedPrompt.phone && (
+                    <div className="flex justify-between items-center">
+                      <span className="text-slate-500">Phone:</span>
+                      <span className="text-slate-800">{archivedPrompt.phone}</span>
+                    </div>
+                  )}
+                  {archivedPrompt.residentCode && (
+                    <div className="flex justify-between items-center">
+                      <span className="text-slate-500">Resident Code:</span>
+                      <span className="font-mono text-slate-800">{archivedPrompt.residentCode}</span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-xl border border-indigo-100 bg-indigo-50/70 p-3.5 text-xs text-indigo-950 space-y-1.5">
+                  <p className="font-semibold text-indigo-900">What happens when you re-add with fresh data?</p>
+                  <ul className="list-disc pl-4 space-y-1 text-indigo-800">
+                    <li>Record is updated with the new details (Name: <span className="font-medium text-indigo-950">{residentForm.fullName}</span>{residentForm.fatherName ? `, Father Name: ${residentForm.fatherName}` : ""}).</li>
+                    <li>Status is restored to <span className="font-semibold">Inactive</span> and the resident is automatically selected for this admission.</li>
+                    <li>Portal credentials are generated and displayed.</li>
+                  </ul>
+                </div>
+
+                <div className="flex flex-col-reverse gap-3 border-t border-slate-200 pt-5 sm:flex-row sm:justify-end">
+                  <button
+                    type="button"
+                    disabled={savingResident}
+                    onClick={() => setArchivedPrompt(null)}
+                    className="rounded-xl border border-slate-300 px-5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Back to Edit
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingResident}
+                    onClick={() => void executeSaveResident(archivedPrompt.id)}
+                    className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-60"
+                  >
+                    {savingResident ? "Re-adding..." : "Re-add with Fresh Data"}
+                  </button>
+                </div>
               </div>
-            </form>
+            ) : (
+              <form onSubmit={saveResident} className="space-y-5">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {(
+                    [
+                      ["fullName", "Full Name *", "text"],
+                      ["fatherName", "Father Name", "text"],
+                      ["phone", "Phone *", "tel"],
+                      ["email", "Email *", "email"],
+                      ["cnic", "CNIC *", "text"],
+                    ] as const
+                  ).map(([field, label, type]) => (
+                    <label key={field}>
+                      <span className="mb-2 block text-sm font-semibold text-slate-700">
+                        {label}
+                      </span>
+                      <input
+                        required={label.endsWith("*")}
+                        type={type}
+                        value={residentForm[field]}
+                        onChange={(event) =>
+                          setResidentForm((current) => ({
+                            ...current,
+                            [field]: event.target.value,
+                          }))
+                        }
+                        className={inputClass}
+                        disabled={savingResident}
+                      />
+                    </label>
+                  ))}
+                </div>
+
+                <div className="flex flex-col-reverse gap-3 border-t border-slate-200 pt-5 sm:flex-row sm:justify-end">
+                  <button
+                    type="button"
+                    onClick={closeResidentModal}
+                    disabled={savingResident}
+                    className="rounded-xl border border-slate-300 px-5 py-2.5 text-sm font-semibold text-slate-700"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingResident}
+                    className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60"
+                  >
+                    {savingResident ? "Saving Resident..." : "Save Resident"}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}
