@@ -16,6 +16,7 @@ const adminRoutes = [
   "/contracts",
   "/contract-template",
   "/billing",
+  "/revenue",
   "/meter-reading",
   "/payments",
   "/payment-verification",

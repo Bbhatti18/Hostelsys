@@ -71,6 +71,16 @@ function BedsIcon({ className = "h-5 w-5" }: { className?: string }) {
   );
 }
 
+function RevenueIcon({ className = "h-5 w-5" }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 3v18h18" />
+      <path d="m19 9-5 5-4-4-3 3" />
+      <path d="M19 5v4h-4" />
+    </svg>
+  );
+}
+
 function PaymentsIcon({ className = "h-5 w-5" }: { className?: string }) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -212,6 +222,7 @@ const navSections: NavSection[] = [
   {
     title: "Finance & Accounts",
     items: [
+      { name: "Revenue", href: "/revenue", permissionId: "revenue", icon: RevenueIcon },
       { name: "Payments", href: "/payments", permissionId: "payments", icon: PaymentsIcon },
       { name: "Rent Bills", href: "/billing?type=Rent", permissionId: "rent_bills", icon: RentBillsIcon },
       { name: "Meter Reading", href: "/meter-reading", permissionId: "meter_reading", icon: MeterReadingIcon },

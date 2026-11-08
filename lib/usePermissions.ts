@@ -97,7 +97,7 @@ export function usePermissions() {
     role: userRole,
     permissions: userPermissions,
     isSuperAdmin: superAdmin,
-    canViewRevenue: canViewRevenue(userRole),
+    canViewRevenue: canViewRevenue(userRole, userPermissions),
     hasPermission: checkPermission,
     canAccess: checkRouteAccess,
     loading,

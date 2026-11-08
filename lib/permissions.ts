@@ -45,6 +45,13 @@ export const AVAILABLE_PERMISSIONS: PermissionDefinition[] = [
     category: "Accommodations",
   },
   {
+    id: "revenue",
+    name: "Revenue",
+    description: "Monthly revenue analytics, collection metrics, and monthly financial breakdowns",
+    href: "/revenue",
+    category: "Finance",
+  },
+  {
     id: "payments",
     name: "Payments",
     description: "Payment collections, bank transaction verification, and receipts",
@@ -144,14 +151,18 @@ export function hasPermission(
  * Revenue financials in Rent Bills (Pending Balance, Collected)
  * should NOT be shown to staff users per explicit security requirement.
  */
-export function canViewRevenue(role: unknown): boolean {
-  return isSuperAdmin(role);
+export function canViewRevenue(role: unknown, permissions?: unknown): boolean {
+  if (isSuperAdmin(role)) return true;
+  if (Array.isArray(permissions) && permissions.includes("revenue")) return true;
+  return false;
 }
 
 export function matchPathToPermission(
   pathname: string,
   searchType?: string | null,
 ): string | null {
+  if (pathname === "/revenue" || pathname.startsWith("/revenue/")) return "revenue";
+
   if (pathname === "/billing") {
     if (searchType === "Security Deposit") {
       return "security_deposits";
