@@ -558,24 +558,41 @@ export default function RevenueModule() {
   }
 
   return (
-    <div className="space-y-6 pb-12 print:space-y-4 print:pb-0">
-      {/* Top Header Bar */}
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="inline-flex items-center rounded-lg bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 border border-indigo-100">
-              Finance & Accounts
-            </span>
-            <span className="text-xs text-slate-400">•</span>
-            <span className="text-xs font-medium text-slate-500">Live Financial Ledger</span>
+    <main className="min-h-screen bg-slate-50 p-4 sm:p-6 lg:p-8 print:bg-white print:p-0">
+      <div className="mx-auto max-w-7xl space-y-6 print:space-y-4">
+        {/* Top Header Bar */}
+        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+          <div>
+            <div className="flex flex-wrap items-center gap-2 mb-1.5 print:hidden">
+              <Link
+                href="/dashboard"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50 transition"
+              >
+                <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="m15 18-6-6 6-6" />
+                </svg>
+                Return to Dashboard
+              </Link>
+              <Link
+                href="/billing?type=Rent"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50 transition"
+              >
+                Rent Bills
+              </Link>
+              <span className="text-xs text-slate-300">•</span>
+              <span className="inline-flex items-center rounded-lg bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 border border-indigo-100">
+                Finance & Accounts
+              </span>
+              <span className="text-xs text-slate-400">•</span>
+              <span className="text-xs font-medium text-slate-500">Live Financial Ledger</span>
+            </div>
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+              Revenue Analytics & Monthly Records
+            </h1>
+            <p className="mt-1 text-sm text-slate-500">
+              Analyze monthly invoiced revenue, verified cash collections, outstanding balances, and resident breakdowns.
+            </p>
           </div>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-            Revenue Analytics & Monthly Records
-          </h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Analyze monthly invoiced revenue, verified cash collections, outstanding balances, and resident breakdowns.
-          </p>
-        </div>
 
         {/* Global Action Buttons */}
         <div className="flex flex-wrap items-center gap-2.5 print:hidden">
@@ -1354,6 +1371,7 @@ export default function RevenueModule() {
           </div>
         </div>
       )}
-    </div>
+      </div>
+    </main>
   );
 }
