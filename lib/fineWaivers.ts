@@ -1,7 +1,7 @@
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { calculateLateFee } from "@/lib/lateFee";
 
-export type FineWaiverStatus = "Pending" | "Approved" | "Partially Approved" | "Rejected";
+export type FineWaiverStatus = "Pending" | "Approved" | "Partially Approved" | "Rejected" | "Fine Imposed";
 
 export type FineWaiverRequest = {
   id: string;
@@ -24,6 +24,7 @@ export type FineWaiverRequest = {
   resident_email?: string;
   room_number?: string;
   bed_number?: string;
+  source?: "waiver_request" | "overdue_fine";
 };
 
 const WAIVER_SETTING_PREFIX = "fine_waiver_req:";
@@ -182,6 +183,60 @@ export async function getAllWaiverRequests(): Promise<FineWaiverRequest[]> {
     requests.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
   }
 
+  for (const r of requests) {
+    r.source = "waiver_request";
+  }
+
+  // Include all overdue rent bills with accrued late fines (status: "Fine Imposed")
+  try {
+    const today = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Karachi",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+
+    const { data: overdueBills } = await supabaseAdmin
+      .from("bills")
+      .select("id, bill_number, resident_id, total_amount, balance_amount, paid_amount, due_date, bill_status, billing_month, bill_type")
+      .eq("bill_type", "Rent")
+      .neq("bill_status", "Cancelled")
+      .gt("balance_amount", 0)
+      .lt("due_date", today);
+
+    const existingBillIds = new Set(requests.map((r) => r.bill_id));
+
+    if (Array.isArray(overdueBills)) {
+      for (const b of overdueBills) {
+        if (existingBillIds.has(String(b.id))) continue;
+        const fineAmount = calculateLateFee(b.due_date);
+        if (fineAmount <= 0) continue;
+
+        requests.push({
+          id: `fine-bill-${b.id}`,
+          bill_id: String(b.id),
+          resident_id: String(b.resident_id),
+          bill_number: b.bill_number,
+          billing_month: b.billing_month,
+          due_date: b.due_date,
+          fine_amount: fineAmount,
+          requested_amount: fineAmount,
+          waived_amount: 0,
+          reason: `Late fine accrued (${Math.round(fineAmount / 300)} days overdue @ Rs. 300/day)`,
+          status: "Fine Imposed",
+          admin_notes: null,
+          reviewed_by: null,
+          reviewed_at: null,
+          created_at: `${b.due_date}T00:00:00Z`,
+          updated_at: `${b.due_date}T00:00:00Z`,
+          source: "overdue_fine",
+        });
+      }
+    }
+  } catch (overdueErr) {
+    console.warn("Overdue fine fetch note:", overdueErr);
+  }
+
   // Enrich with bill & resident & room details if missing
   const missingBills = requests.filter((r) => !r.bill_number);
   if (missingBills.length > 0) {
@@ -245,6 +300,16 @@ export async function getAllWaiverRequests(): Promise<FineWaiverRequest[]> {
       }
     }
   }
+
+  // Prioritize Pending requests, then Fine Imposed, then decided
+  requests.sort((a, b) => {
+    const priority = (s: FineWaiverStatus) =>
+      s === "Pending" ? 1 : s === "Fine Imposed" ? 2 : s === "Partially Approved" ? 3 : s === "Approved" ? 4 : 5;
+    const pA = priority(a.status);
+    const pB = priority(b.status);
+    if (pA !== pB) return pA - pB;
+    return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+  });
 
   return requests;
 }
@@ -382,27 +447,56 @@ export async function reviewWaiverRequest(params: {
   target.reviewed_at = now;
   target.updated_at = now;
 
-  // 1. Update waiver request in DB
+  const isSynthetic = requestId.startsWith("fine-bill-");
+  const actualId = isSynthetic ? crypto.randomUUID() : requestId;
+
+  // 1. Update or Insert waiver request in DB
   const tableExists = await isTableAvailable("fine_waiver_requests");
   if (tableExists) {
-    const { error: updateErr } = await supabaseAdmin
-      .from("fine_waiver_requests")
-      .update({
-        status: newStatus,
-        waived_amount: finalWaivedAmount,
-        admin_notes: target.admin_notes,
-        reviewed_by: reviewerEmail,
-        reviewed_at: now,
-        updated_at: now,
-      })
-      .eq("id", requestId);
+    if (isSynthetic) {
+      const { error: insertErr } = await supabaseAdmin
+        .from("fine_waiver_requests")
+        .insert({
+          id: actualId,
+          bill_id: target.bill_id,
+          resident_id: target.resident_id,
+          fine_amount: target.fine_amount,
+          requested_amount: target.fine_amount,
+          waived_amount: finalWaivedAmount,
+          reason: target.reason || "Direct fine waiver applied by admin",
+          status: newStatus,
+          admin_notes: target.admin_notes,
+          reviewed_by: reviewerEmail,
+          reviewed_at: now,
+          created_at: now,
+          updated_at: now,
+        });
 
-    if (updateErr) {
-      return { data: null, error: "Failed to update waiver request: " + updateErr.message };
+      if (insertErr) {
+        return { data: null, error: "Failed to record waiver decision: " + insertErr.message };
+      }
+      target.id = actualId;
+    } else {
+      const { error: updateErr } = await supabaseAdmin
+        .from("fine_waiver_requests")
+        .update({
+          status: newStatus,
+          waived_amount: finalWaivedAmount,
+          admin_notes: target.admin_notes,
+          reviewed_by: reviewerEmail,
+          reviewed_at: now,
+          updated_at: now,
+        })
+        .eq("id", requestId);
+
+      if (updateErr) {
+        return { data: null, error: "Failed to update waiver request: " + updateErr.message };
+      }
     }
   } else {
+    target.id = actualId;
     const { error: upsertErr } = await supabaseAdmin.from("system_settings").upsert({
-      setting_key: `${WAIVER_SETTING_PREFIX}${requestId}`,
+      setting_key: `${WAIVER_SETTING_PREFIX}${actualId}`,
       notes: JSON.stringify(target),
       updated_at: now,
     });

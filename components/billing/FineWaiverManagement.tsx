@@ -22,6 +22,8 @@ function monthLabel(value: string | undefined) {
 
 function statusBadge(status: FineWaiverStatus) {
   switch (status) {
+    case "Fine Imposed":
+      return "bg-rose-100 text-rose-800 border-rose-300";
     case "Approved":
       return "bg-emerald-100 text-emerald-800 border-emerald-200";
     case "Partially Approved":
@@ -175,17 +177,19 @@ export default function FineWaiverManagement({ onWaiverUpdated }: Props) {
   }
 
   const counts = useMemo(() => {
+    let imposed = 0;
     let pending = 0;
     let approved = 0;
     let partial = 0;
     let rejected = 0;
     for (const r of requests) {
-      if (r.status === "Pending") pending++;
+      if (r.status === "Fine Imposed") imposed++;
+      else if (r.status === "Pending") pending++;
       else if (r.status === "Approved") approved++;
       else if (r.status === "Partially Approved") partial++;
       else if (r.status === "Rejected") rejected++;
     }
-    return { total: requests.length, pending, approved, partial, rejected };
+    return { total: requests.length, imposed, pending, approved, partial, rejected };
   }, [requests]);
 
   const filtered = useMemo(() => {
@@ -211,11 +215,16 @@ export default function FineWaiverManagement({ onWaiverUpdated }: Props) {
   return (
     <section className="space-y-6">
       {/* Top Banner / Stats */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="rounded-2xl border border-rose-200 bg-rose-50/70 p-4">
+          <p className="text-xs font-semibold uppercase tracking-wider text-rose-700">Fines Imposed</p>
+          <p className="mt-2 text-2xl font-bold text-rose-900">{counts.imposed}</p>
+          <p className="mt-1 text-xs text-rose-600">Active late fines accrued</p>
+        </div>
         <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4">
-          <p className="text-xs font-semibold uppercase tracking-wider text-amber-700">Pending Review</p>
+          <p className="text-xs font-semibold uppercase tracking-wider text-amber-700">Waiver Requests</p>
           <p className="mt-2 text-2xl font-bold text-amber-900">{counts.pending}</p>
-          <p className="mt-1 text-xs text-amber-600">Awaiting admin decision</p>
+          <p className="mt-1 text-xs text-amber-600">Student portal requests</p>
         </div>
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4">
           <p className="text-xs font-semibold uppercase tracking-wider text-emerald-700">Full Waivers</p>
@@ -273,18 +282,25 @@ export default function FineWaiverManagement({ onWaiverUpdated }: Props) {
               className="w-full sm:w-72 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
             />
             <div className="flex flex-wrap items-center gap-1">
-              {["All", "Pending", "Approved", "Partially Approved", "Rejected"].map((tab) => (
+              {[
+                { key: "All", label: `All (${requests.length})` },
+                { key: "Fine Imposed", label: `Fines Imposed (${counts.imposed})` },
+                { key: "Pending", label: `Pending Requests (${counts.pending})` },
+                { key: "Approved", label: `Full Waivers (${counts.approved})` },
+                { key: "Partially Approved", label: `Partial Waivers (${counts.partial})` },
+                { key: "Rejected", label: `Rejected (${counts.rejected})` },
+              ].map(({ key, label }) => (
                 <button
-                  key={tab}
+                  key={key}
                   type="button"
-                  onClick={() => setStatusFilter(tab)}
+                  onClick={() => setStatusFilter(key)}
                   className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                    statusFilter === tab
+                    statusFilter === key
                       ? "bg-indigo-600 text-white"
                       : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                   }`}
                 >
-                  {tab}
+                  {label}
                 </button>
               ))}
             </div>
@@ -351,15 +367,31 @@ export default function FineWaiverManagement({ onWaiverUpdated }: Props) {
                     </td>
 
                     <td className="px-4 py-3.5 max-w-xs">
-                      <p className="text-xs font-semibold text-slate-900">
-                        Requested: {money(req.requested_amount)}
-                      </p>
-                      <p className="mt-0.5 text-xs text-slate-600 line-clamp-2" title={req.reason}>
-                        &ldquo;{req.reason}&rdquo;
-                      </p>
-                      <p className="mt-1 text-[10px] text-slate-400">
-                        Submitted {new Date(req.created_at).toLocaleDateString("en-PK")}
-                      </p>
+                      {req.status === "Fine Imposed" ? (
+                        <>
+                          <span className="inline-flex items-center rounded-md bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-700 border border-rose-200">
+                            Automatic Late Fine
+                          </span>
+                          <p className="mt-1 text-xs text-slate-600 line-clamp-2" title={req.reason}>
+                            {req.reason}
+                          </p>
+                          <p className="mt-1 text-[10px] text-slate-400">
+                            Due date passed: {req.due_date || "—"}
+                          </p>
+                        </>
+                      ) : (
+                        <>
+                          <p className="text-xs font-semibold text-slate-900">
+                            Requested: {money(req.requested_amount)}
+                          </p>
+                          <p className="mt-0.5 text-xs text-slate-600 line-clamp-2" title={req.reason}>
+                            &ldquo;{req.reason}&rdquo;
+                          </p>
+                          <p className="mt-1 text-[10px] text-slate-400">
+                            Submitted {new Date(req.created_at).toLocaleDateString("en-PK")}
+                          </p>
+                        </>
+                      )}
                     </td>
 
                     <td className="px-4 py-3.5">
@@ -394,35 +426,66 @@ export default function FineWaiverManagement({ onWaiverUpdated }: Props) {
                             {req.reviewed_at ? new Date(req.reviewed_at).toLocaleDateString("en-PK") : ""}
                           </p>
                         </>
+                      ) : req.status === "Fine Imposed" ? (
+                        <span className="inline-flex items-center rounded-md bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700 border border-rose-100">
+                          Active · Ready to Waive
+                        </span>
                       ) : (
-                        <span className="text-xs text-slate-400">Awaiting review</span>
+                        <span className="inline-flex items-center rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 border border-amber-100">
+                          Pending Decision
+                        </span>
                       )}
                     </td>
 
                     <td className="px-4 py-3.5 text-right">
-                      <div className="flex flex-wrap items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => openAction(req, "FULL_WAIVER")}
-                          className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 transition"
-                        >
-                          Full Waiver
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openAction(req, "PARTIAL_WAIVER")}
-                          className="rounded-lg bg-blue-600 px-2.5 py-1 text-xs font-semibold text-white shadow-xs hover:bg-blue-700 transition"
-                        >
-                          Partial Waiver
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openAction(req, "REJECT")}
-                          className="rounded-lg bg-red-100 text-red-700 border border-red-200 px-2.5 py-1 text-xs font-semibold hover:bg-red-200 transition"
-                        >
-                          Reject
-                        </button>
-                      </div>
+                      {req.status === "Approved" ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-800">
+                          ✓ Waived (100%)
+                        </span>
+                      ) : req.status === "Partially Approved" ? (
+                        <div className="flex items-center justify-end gap-1.5">
+                          <span className="inline-flex items-center rounded-full bg-blue-100 px-2 py-0.5 text-xs font-bold text-blue-800">
+                            Partial ({money(req.waived_amount)})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => openAction(req, "FULL_WAIVER")}
+                            className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white shadow-2xs hover:bg-emerald-700 transition"
+                            title="Upgrade to full 100% waiver"
+                          >
+                            Full Waiver
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openAction(req, "FULL_WAIVER")}
+                            className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white shadow-2xs hover:bg-emerald-700 transition"
+                            title="Waive 100% of this fine"
+                          >
+                            Full Waiver
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openAction(req, "PARTIAL_WAIVER")}
+                            className="rounded-lg bg-blue-600 px-2.5 py-1 text-xs font-semibold text-white shadow-2xs hover:bg-blue-700 transition"
+                            title="Waive a partial amount of this fine"
+                          >
+                            Partial Waiver
+                          </button>
+                          {req.status === "Pending" && (
+                            <button
+                              type="button"
+                              onClick={() => openAction(req, "REJECT")}
+                              className="rounded-lg bg-red-100 text-red-700 border border-red-200 px-2.5 py-1 text-xs font-semibold hover:bg-red-200 transition"
+                              title="Reject waiver request"
+                            >
+                              Reject
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </td>
                   </tr>
                 ))}
