@@ -287,8 +287,21 @@ export default function RoomsPage() {
         (room.block_name ?? "").toLowerCase().includes(query) ||
         room.room_type.toLowerCase().includes(query);
 
-      const matchesStatus =
-        matchesRoomStatus(occupancy.get(room.id)!, statusFilter);
+      const occ = occupancy.get(room.id);
+      let matchesStatus = false;
+      if (statusFilter === "All") {
+        matchesStatus = true;
+      } else if (statusFilter === "Available") {
+        matchesStatus = (occ?.available ?? 0) > 0 || occ?.status === "Available";
+      } else if (statusFilter === "Occupied") {
+        matchesStatus =
+          (occ?.occupied ?? 0) > 0 ||
+          occ?.status === "Fully Occupied" ||
+          occ?.status === "Partially Occupied" ||
+          occ?.status === "Exclusively Occupied";
+      } else {
+        matchesStatus = matchesRoomStatus(occ!, statusFilter);
+      }
 
       return matchesSearch && matchesStatus;
     });

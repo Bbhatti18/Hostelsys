@@ -297,9 +297,28 @@ export default function RoomsPage() {
         String(room.floor_number ?? "").toLowerCase().includes(query) ||
         (room.room_type ?? "").toLowerCase().includes(query);
 
-      const matchesStatus = statusFilter === "All" || buildRoomOccupancy(
-        room as { id: string; status: string | null }, beds, roomAdmissions,
-      ).status === statusFilter;
+      const roomBeds = beds.filter((bed) => bed.room_id === room.id);
+      const roomOccupancy = buildRoomOccupancy(
+        room as { id: string; status: string | null },
+        roomBeds,
+        roomAdmissions,
+      );
+
+      let matchesStatus = false;
+      if (statusFilter === "All") {
+        matchesStatus = true;
+      } else if (statusFilter === "Available") {
+        // Show all rooms with available beds (fully vacant Available rooms + Partially Occupied rooms with available beds)
+        matchesStatus = roomOccupancy.available > 0 || roomOccupancy.status === "Available";
+      } else if (statusFilter === "Occupied") {
+        matchesStatus =
+          roomOccupancy.occupied > 0 ||
+          roomOccupancy.status === "Fully Occupied" ||
+          roomOccupancy.status === "Partially Occupied" ||
+          roomOccupancy.status === "Exclusively Occupied";
+      } else {
+        matchesStatus = roomOccupancy.status === statusFilter;
+      }
 
       return matchesSearch && matchesStatus;
     });
