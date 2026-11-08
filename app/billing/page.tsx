@@ -46,6 +46,8 @@ import {
   DEFAULT_UNIT_RATE,
 } from "@/lib/meterReading";
 import FineWaiverManagement from "@/components/billing/FineWaiverManagement";
+import { calculateLateFee } from "@/lib/lateFee";
+import type { FineWaiverRequest } from "@/lib/fineWaivers";
 import ReleaseDepositModal from "@/components/billing/ReleaseDepositModal";
 import {
   parseDepositSettlement,
@@ -291,6 +293,10 @@ function BillingContent() {
   const [billingTab, setBillingTab] = useState<"bills" | "waivers">(
     searchParams.get("tab") === "waivers" ? "waivers" : "bills"
   );
+  const [waiverRequests, setWaiverRequests] = useState<FineWaiverRequest[]>([]);
+  const pendingWaiversCount = useMemo(() => {
+    return waiverRequests.filter((w) => w.status === "Pending").length;
+  }, [waiverRequests]);
   const [typeFilter, setTypeFilter] = useState(searchParams.get("type") || "Rent");
   const [ledgerResidentId, setLedgerResidentId] = useState("");
   const [loading, setLoading] = useState(true);
@@ -369,6 +375,7 @@ function BillingContent() {
       receiptsResult,
       followupsResult,
       loadedMeterConfig,
+      waiversResult,
     ] = await Promise.all([
       supabase
         .from("bills")
@@ -397,6 +404,9 @@ function BillingContent() {
         .select("id, bill_id, payment_id, resident_id, status, receipt_url, amount, created_at"),
       supabase.rpc("payment_followup_data"),
       getMeterReadingConfig(supabase),
+      supabase
+        .from("fine_waiver_requests")
+        .select("id, bill_id, resident_id, status, fine_amount, waived_amount, reason, created_at"),
     ]);
 
     const firstError =
@@ -533,6 +543,9 @@ function BillingContent() {
       setMeterConfig(loadedMeterConfig);
       setPayments((paymentsResult.data ?? []) as GenericRow[]);
       setReceipts((receiptsResult.data ?? []) as GenericRow[]);
+      if (!waiversResult.error && Array.isArray(waiversResult.data)) {
+        setWaiverRequests(waiversResult.data as FineWaiverRequest[]);
+      }
       await loadBillEmailStatuses();
     }
 
@@ -1889,6 +1902,12 @@ function BillingContent() {
       (item) => text(item.id) === bill.resident_id
     );
 
+    const accruedFine =
+      bill.bill_type !== "Security Deposit" && Number(bill.balance_amount) > 0 && bill.due_date
+        ? calculateLateFee(bill.due_date)
+        : 0;
+    const overdueDays = accruedFine > 0 ? Math.round(accruedFine / 300) : 0;
+
     const printWindow = window.open(
       "",
       "_blank",
@@ -1911,6 +1930,7 @@ function BillingContent() {
             .totals { margin-top: 24px; margin-left: auto; width: 320px; }
             .row { display: flex; justify-content: space-between; padding: 8px 0; }
             .strong { font-weight: 700; }
+            .fine-row { color: #b91c1c; font-weight: 600; }
           </style>
         </head>
         <body>
@@ -1931,13 +1951,15 @@ function BillingContent() {
               <tr><td>AC Charges</td><td>${money(bill.ac_amount)}</td></tr>
               <tr><td>Other Charges</td><td>${money(bill.other_amount)}</td></tr>
               <tr><td>Discount</td><td>- ${money(bill.discount_amount)}</td></tr>
+              ${accruedFine > 0 ? `<tr class="fine-row"><td>Late Fine (${overdueDays} days overdue @ Rs. 300/day)</td><td>+ ${money(accruedFine)}</td></tr>` : ""}
             </tbody>
           </table>
 
           <div class="totals">
-            <div class="row strong"><span>Total</span><span>${money(bill.total_amount)}</span></div>
+            <div class="row strong"><span>Total Invoiced</span><span>${money(bill.total_amount)}</span></div>
             <div class="row"><span>Paid</span><span>${money(bill.paid_amount)}</span></div>
-            <div class="row strong"><span>Balance</span><span>${money(bill.balance_amount)}</span></div>
+            <div class="row strong"><span>Bill Balance</span><span>${money(bill.balance_amount)}</span></div>
+            ${accruedFine > 0 ? `<div class="row fine-row strong"><span>Total Due (incl. Fine)</span><span>${money(Number(bill.balance_amount) + accruedFine)}</span></div>` : ""}
           </div>
         </body>
       </html>
@@ -2027,7 +2049,12 @@ function BillingContent() {
                 : "border-transparent text-slate-500 hover:text-slate-800"
             }`}
           >
-            Fine Waiver Requests
+            <span>Fine Waiver Requests</span>
+            {pendingWaiversCount > 0 && (
+              <span className="rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-extrabold text-white">
+                {pendingWaiversCount}
+              </span>
+            )}
           </button>
         </div>
 
@@ -3409,6 +3436,14 @@ function BillingContent() {
                       return false;
                     });
                     const isEmailSent = billEmailStatus[bill.id] === "sent";
+                    const accruedFine =
+                      bill.bill_type !== "Security Deposit" &&
+                      Number(bill.balance_amount) > 0 &&
+                      bill.due_date
+                        ? calculateLateFee(bill.due_date)
+                        : 0;
+                    const overdueDays = accruedFine > 0 ? Math.round(accruedFine / 300) : 0;
+                    const linkedWaiver = waiverRequests.find((w) => text(w.bill_id) === bill.id);
 
                     return (
                       <tr
@@ -3481,6 +3516,34 @@ function BillingContent() {
                                 <p className="text-[11px] font-semibold text-amber-700">
                                   {money(bill.pending_amount)} pending review
                                 </p>
+                              )}
+                              {accruedFine > 0 && (
+                                <div className="mt-1 flex flex-col items-start gap-0.5">
+                                  <span
+                                    className="inline-flex items-center gap-1 rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700 border border-rose-200"
+                                    title={`Late fine: Rs. 300/day for ${overdueDays} days past due date (${bill.due_date})`}
+                                  >
+                                    + {money(accruedFine)} fine ({overdueDays}d)
+                                  </span>
+                                  {linkedWaiver && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setBillingTab("waivers")}
+                                      className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold transition ${
+                                        linkedWaiver.status === "Pending"
+                                          ? "bg-amber-100 text-amber-800 border border-amber-300 hover:bg-amber-200"
+                                          : linkedWaiver.status === "Approved"
+                                          ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
+                                          : linkedWaiver.status === "Partially Approved"
+                                          ? "bg-blue-100 text-blue-800 border border-blue-300"
+                                          : "bg-slate-100 text-slate-700 border border-slate-300"
+                                      }`}
+                                      title="Click to view Fine Waiver Request in waivers tab"
+                                    >
+                                      {linkedWaiver.status === "Pending" ? "⏳ Waiver Requested" : `Fine: ${linkedWaiver.status}`}
+                                    </button>
+                                  )}
+                                </div>
                               )}
                             </div>
                           )}
@@ -3577,6 +3640,12 @@ function BillingContent() {
                                 )}`}
                               >
                                 {bill.bill_status}
+                              </span>
+                            )}
+
+                            {accruedFine > 0 && (
+                              <span className="text-[10px] font-semibold text-rose-600 whitespace-nowrap">
+                                Late Fine: Rs. 300/day
                               </span>
                             )}
 
