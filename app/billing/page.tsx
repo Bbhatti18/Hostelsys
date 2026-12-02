@@ -97,6 +97,7 @@ type Bill = {
   due_date: string;
   bill_status: BillStatus;
   bill_type: string;
+  additional_receipt_id?: string | null;
   notes: string | null;
   created_at: string;
   updated_at: string;
@@ -673,12 +674,16 @@ function BillingContent() {
       const matchesMonth =
         monthFilter === "All" || bill.billing_month === monthFilter;
 
+      const isResidentDeclaredAddBill =
+        Boolean(bill.additional_receipt_id) ||
+        text(bill.bill_number).startsWith("ADD-");
+
       const matchesType =
         typeFilter === "All" ||
         (typeFilter === "Rent" &&
           (!bill.bill_type ||
             bill.bill_type === "Rent" ||
-            bill.bill_type === "Other Charges")) ||
+            (bill.bill_type === "Other Charges" && !isResidentDeclaredAddBill))) ||
         bill.bill_type === typeFilter;
 
       return matchesSearch && matchesStatus && matchesMonth && matchesType;
@@ -720,8 +725,11 @@ function BillingContent() {
 
     return {
       total: bills.length,
-      awaitingApproval: bills.filter((bill) =>
-        isUnapprovedBill(bill.bill_status),
+      awaitingApproval: bills.filter(
+        (bill) =>
+          isUnapprovedBill(bill.bill_status) &&
+          !bill.additional_receipt_id &&
+          !text(bill.bill_number).startsWith("ADD-"),
       ).length,
       pending: operationalBills.filter(
         (bill) => normalizedStatus(bill.bill_status) === "pending"
@@ -732,10 +740,16 @@ function BillingContent() {
       pendingBalance,
       collected,
     };
-  }, [bills]);
+  }, [bills, residents]);
 
   const pendingApprovalBills = useMemo(
-    () => bills.filter((bill) => isUnapprovedBill(bill.bill_status)),
+    () =>
+      bills.filter(
+        (bill) =>
+          isUnapprovedBill(bill.bill_status) &&
+          !bill.additional_receipt_id &&
+          !text(bill.bill_number).startsWith("ADD-"),
+      ),
     [bills],
   );
 

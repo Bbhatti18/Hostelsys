@@ -53,6 +53,12 @@ export async function POST(request: NextRequest) {
     const includeLateFee = formData.get("includeLateFee") === "true";
     const includeRent = formData.get("includeRent") !== "false";
     const hasAdditional = formData.has("additionalAmount");
+    if (hasAdditional) {
+      return errorResponse(
+        "Self-declared additional charges are disabled. Please pay bills issued by administration.",
+        400,
+      );
+    }
     const historical = formData.get("historical") === "true";
     const isPartial = formData.has("obligationItems");
     if (historical && (isPartial || hasAdditional || includeLateFee)) return errorResponse("Historical evidence cannot allocate to current obligations.",400);
