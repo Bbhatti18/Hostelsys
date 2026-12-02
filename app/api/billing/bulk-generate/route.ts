@@ -16,6 +16,10 @@ import {
   getMeterReadingConfig,
   isResidentElectricityEnabled,
 } from "@/lib/meterReading";
+import {
+  getGeyserBillingConfig,
+  getResidentGeyserCharge,
+} from "@/lib/geyserBilling";
 
 function roundMoney(value: number) {
   return Math.round((value + Number.EPSILON) * 100) / 100;
@@ -106,7 +110,7 @@ export async function POST(request: NextRequest) {
     const residentIds = [...new Set(admissions.map((row) => text(row.resident_id)))];
     const admissionIds = admissions.map((row) => text(row.id));
 
-    const [residentsResult, contractsResult, meterConfig, acReadingsResult] = await Promise.all([
+    const [residentsResult, contractsResult, meterConfig, geyserConfig, acReadingsResult] = await Promise.all([
       supabaseAdmin
         .from("residents")
         .select("id, full_name, status")
@@ -116,6 +120,7 @@ export async function POST(request: NextRequest) {
         .select("id, admission_id, monthly_rent, status")
         .in("admission_id", admissionIds),
       getMeterReadingConfig(supabaseAdmin),
+      getGeyserBillingConfig(supabaseAdmin),
       supabaseAdmin
         .from("ac_bills")
         .select("id, resident_id, admission_id, billing_month, total_amount, bill_id")
@@ -199,7 +204,8 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      const totalBillAmount = roundMoney(rent + meterCharge);
+      const geyserCharge = getResidentGeyserCharge(geyserConfig, residentId);
+      const totalBillAmount = roundMoney(rent + meterCharge + geyserCharge);
 
       rows.push({
         bill_number: billNumber(billingMonth, index),
@@ -209,14 +215,14 @@ export async function POST(request: NextRequest) {
         rent_amount: rent,
         electricity_amount: 0,
         ac_amount: meterCharge,
-        other_amount: 0,
+        other_amount: geyserCharge,
         discount_amount: 0,
         total_amount: totalBillAmount,
         paid_amount: 0,
         balance_amount: totalBillAmount,
         due_date: dueDate,
         bill_status: PENDING_APPROVAL,
-        notes: `Bulk generated on ${timestamp.slice(0, 10)} by ${staff.email}. Admission-cycle due date ${dueDate}.${meterCharge > 0 ? ` Includes electricity meter charges: Rs ${meterCharge.toLocaleString()}.` : ""}`,
+        notes: `Bulk generated on ${timestamp.slice(0, 10)} by ${staff.email}. Admission-cycle due date ${dueDate}.${meterCharge > 0 ? ` Includes electricity meter charges: Rs ${meterCharge.toLocaleString()}.` : ""}${geyserCharge > 0 ? ` Includes geyser charges: Rs ${geyserCharge.toLocaleString()}.` : ""}`,
         created_at: timestamp,
         updated_at: timestamp,
         _reading_id: matchedReadingId,

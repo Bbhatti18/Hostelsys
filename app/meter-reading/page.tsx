@@ -8,6 +8,12 @@ import {
   roundMoney,
   DEFAULT_UNIT_RATE,
 } from "@/lib/meterReading";
+import {
+  DEFAULT_GEYSER_CHARGE,
+  getConfiguredGeyserCharge,
+  hasCustomGeyserCharge,
+  type GeyserBillingConfig,
+} from "@/lib/geyserBilling";
 import { usePermissions } from "@/lib/usePermissions";
 
 type MeterReadingRow = {
@@ -60,7 +66,7 @@ function currentBillingMonth(): string {
 export default function MeterReadingPage() {
   const { isSuperAdmin } = usePermissions();
 
-  const [activeTab, setActiveTab] = useState<"readings" | "students">("readings");
+  const [activeTab, setActiveTab] = useState<"readings" | "students" | "geyser">("readings");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
@@ -69,6 +75,19 @@ export default function MeterReadingPage() {
   const [activeResidents, setActiveResidents] = useState<ResidentOption[]>([]);
   const [defaultUnitRate, setDefaultUnitRate] = useState<number>(DEFAULT_UNIT_RATE);
   const [enabledResidentIds, setEnabledResidentIds] = useState<string[]>([]);
+
+  // Geyser billing states
+  const [geyserEnabled, setGeyserEnabled] = useState<boolean>(true);
+  const [geyserStandardCharge, setGeyserStandardCharge] = useState<number>(DEFAULT_GEYSER_CHARGE);
+  const [geyserEnabledResidentIds, setGeyserEnabledResidentIds] = useState<string[]>([]);
+  const [geyserResidentCharges, setGeyserResidentCharges] = useState<Record<string, number>>({});
+  const [geyserDraftCharges, setGeyserDraftCharges] = useState<Record<string, string>>({});
+  const [geyserSearch, setGeyserSearch] = useState("");
+  const [geyserFilter, setGeyserFilter] = useState<"all" | "enabled" | "disabled" | "custom">("all");
+  const [showGeyserStandardModal, setShowGeyserStandardModal] = useState(false);
+  const [geyserStandardInput, setGeyserStandardInput] = useState("");
+  const [savingGeyserStandard, setSavingGeyserStandard] = useState(false);
+  const [savingGeyser, setSavingGeyser] = useState(false);
 
   // Tab 1 filters
   const [selectedMonth, setSelectedMonth] = useState<string>(currentBillingMonth());
@@ -98,12 +117,26 @@ export default function MeterReadingPage() {
     setLoading(true);
     setError("");
     try {
-      const configRes = await fetch("/api/meter-reading/config");
+      const [configRes, geyserRes] = await Promise.all([
+        fetch("/api/meter-reading/config"),
+        fetch("/api/meter-reading/geyser-config"),
+      ]);
       if (configRes.ok) {
         const configJson = await configRes.json();
         if (configJson.config) {
           setDefaultUnitRate(configJson.config.default_unit_rate ?? DEFAULT_UNIT_RATE);
           setEnabledResidentIds(configJson.config.enabled_resident_ids ?? []);
+        }
+      }
+      if (geyserRes.ok) {
+        const geyserJson = await geyserRes.json();
+        const cfg = geyserJson.config as GeyserBillingConfig | undefined;
+        if (cfg) {
+          setGeyserEnabled(typeof cfg.enabled === "boolean" ? cfg.enabled : true);
+          setGeyserStandardCharge(cfg.standard_charge ?? DEFAULT_GEYSER_CHARGE);
+          setGeyserEnabledResidentIds(cfg.enabled_resident_ids ?? []);
+          setGeyserResidentCharges(cfg.resident_charges ?? {});
+          setGeyserDraftCharges({});
         }
       }
 
@@ -268,6 +301,177 @@ export default function MeterReadingPage() {
       setError(err instanceof Error ? err.message : "Failed to save unit rate.");
     } finally {
       setSavingPrice(false);
+    }
+  }
+
+  async function saveGeyserConfigPatch(
+    patch: Partial<GeyserBillingConfig>,
+    successMsg: string,
+  ) {
+    setSavingGeyser(true);
+    setError("");
+    try {
+      const token = await getAccessToken();
+      const res = await fetch("/api/meter-reading/geyser-config", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(patch),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.error || "Failed to update geyser billing settings.");
+      }
+      const cfg = json.config as GeyserBillingConfig;
+      setGeyserEnabled(cfg.enabled);
+      setGeyserStandardCharge(cfg.standard_charge);
+      setGeyserEnabledResidentIds(cfg.enabled_resident_ids);
+      setGeyserResidentCharges(cfg.resident_charges);
+      setSuccessMessage(successMsg);
+      setTimeout(() => setSuccessMessage(""), 4000);
+      return cfg;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update geyser billing settings.");
+      setTimeout(() => setError(""), 5000);
+      return null;
+    } finally {
+      setSavingGeyser(false);
+    }
+  }
+
+  async function handleToggleGlobalGeyser() {
+    const next = !geyserEnabled;
+    await saveGeyserConfigPatch(
+      { enabled: next },
+      next
+        ? "Geyser billing enabled! Enabled residents will be charged on their monthly bills."
+        : "Geyser billing disabled. No geyser charges will be added to monthly bills.",
+    );
+  }
+
+  async function handleSaveGeyserStandard(e: React.FormEvent) {
+    e.preventDefault();
+    const charge = Number(geyserStandardInput);
+    if (!Number.isFinite(charge) || charge < 0) {
+      setError("Please enter a valid standard geyser charge (0 or greater).");
+      return;
+    }
+    setSavingGeyserStandard(true);
+    const updated = await saveGeyserConfigPatch(
+      { standard_charge: roundMoney(charge) },
+      `Standard geyser charge updated to ${formatMoney(roundMoney(charge))}.`,
+    );
+    setSavingGeyserStandard(false);
+    if (updated) {
+      setShowGeyserStandardModal(false);
+    }
+  }
+
+  async function handleToggleResidentGeyser(residentId: string, currentlyEnabled: boolean) {
+    const updatedIds = currentlyEnabled
+      ? geyserEnabledResidentIds.filter((id) => id !== residentId)
+      : [...new Set([...geyserEnabledResidentIds, residentId])];
+    await saveGeyserConfigPatch(
+      { enabled_resident_ids: updatedIds },
+      currentlyEnabled
+        ? "Resident removed from geyser billing."
+        : "Resident enabled for geyser billing.",
+    );
+  }
+
+  async function handleToggleAllGeyserResidents(enable: boolean) {
+    const activeIds = activeResidents.map((r) => r.id);
+    const updatedIds = enable
+      ? [...new Set([...geyserEnabledResidentIds, ...activeIds])]
+      : [];
+    await saveGeyserConfigPatch(
+      { enabled_resident_ids: updatedIds },
+      enable
+        ? `Enabled geyser billing for all ${activeIds.length} active residents.`
+        : "Disabled geyser billing for all residents.",
+    );
+  }
+
+  async function handleSaveResidentGeyserCharge(residentId: string) {
+    const raw = geyserDraftCharges[residentId];
+    if (raw === undefined) return;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      setError("Please enter a valid geyser charge (0 or greater).");
+      return;
+    }
+    const rounded = roundMoney(parsed);
+    const nextCharges = { ...geyserResidentCharges };
+    if (rounded === geyserStandardCharge) {
+      delete nextCharges[residentId];
+    } else {
+      nextCharges[residentId] = rounded;
+    }
+    const updated = await saveGeyserConfigPatch(
+      { resident_charges: nextCharges },
+      `Updated resident geyser charge to ${formatMoney(rounded)}.`,
+    );
+    if (updated) {
+      setGeyserDraftCharges((prev) => {
+        const copy = { ...prev };
+        delete copy[residentId];
+        return copy;
+      });
+    }
+  }
+
+  async function handleResetResidentGeyserCharge(residentId: string) {
+    const nextCharges = { ...geyserResidentCharges };
+    delete nextCharges[residentId];
+    const updated = await saveGeyserConfigPatch(
+      { resident_charges: nextCharges },
+      `Reset resident geyser charge to standard (${formatMoney(geyserStandardCharge)}).`,
+    );
+    if (updated) {
+      setGeyserDraftCharges((prev) => {
+        const copy = { ...prev };
+        delete copy[residentId];
+        return copy;
+      });
+    }
+  }
+
+  async function handleSaveAllGeyserDrafts() {
+    const entries = Object.entries(geyserDraftCharges);
+    if (entries.length === 0) return;
+    const nextCharges = { ...geyserResidentCharges };
+    for (const [residentId, raw] of entries) {
+      const parsed = Number(raw);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        setError("All edited geyser charges must be valid numbers (0 or greater).");
+        return;
+      }
+      const rounded = roundMoney(parsed);
+      if (rounded === geyserStandardCharge) {
+        delete nextCharges[residentId];
+      } else {
+        nextCharges[residentId] = rounded;
+      }
+    }
+    const updated = await saveGeyserConfigPatch(
+      { resident_charges: nextCharges },
+      `Saved custom geyser charges for ${entries.length} resident(s).`,
+    );
+    if (updated) {
+      setGeyserDraftCharges({});
+    }
+  }
+
+  async function handleResetAllGeyserCharges() {
+    if (!confirm("Reset all residents to the standard geyser charge?")) return;
+    const updated = await saveGeyserConfigPatch(
+      { resident_charges: {} },
+      `Reset all residents to standard geyser charge (${formatMoney(geyserStandardCharge)}).`,
+    );
+    if (updated) {
+      setGeyserDraftCharges({});
     }
   }
 
@@ -468,6 +672,45 @@ export default function MeterReadingPage() {
     return activeResidents.filter((r) => enabledResidentIds.includes(r.id));
   }, [activeResidents, enabledResidentIds]);
 
+  const geyserConfigObj: GeyserBillingConfig = useMemo(
+    () => ({
+      enabled: geyserEnabled,
+      standard_charge: geyserStandardCharge,
+      enabled_resident_ids: geyserEnabledResidentIds,
+      resident_charges: geyserResidentCharges,
+    }),
+    [geyserEnabled, geyserStandardCharge, geyserEnabledResidentIds, geyserResidentCharges],
+  );
+
+  const geyserEnabledCount = useMemo(() => {
+    return activeResidents.filter((r) => geyserEnabledResidentIds.includes(r.id)).length;
+  }, [activeResidents, geyserEnabledResidentIds]);
+
+  const geyserCustomCount = useMemo(() => {
+    return activeResidents.filter((r) => hasCustomGeyserCharge(geyserConfigObj, r.id)).length;
+  }, [activeResidents, geyserConfigObj]);
+
+  const filteredGeyserResidents = useMemo(() => {
+    return activeResidents.filter((s) => {
+      const isEnabled = geyserEnabledResidentIds.includes(s.id);
+      const isCustom = hasCustomGeyserCharge(geyserConfigObj, s.id);
+      if (geyserFilter === "enabled" && !isEnabled) return false;
+      if (geyserFilter === "disabled" && isEnabled) return false;
+      if (geyserFilter === "custom" && !isCustom) return false;
+
+      const q = geyserSearch.toLowerCase().trim();
+      if (!q) return true;
+      return (
+        String(s.full_name || "").toLowerCase().includes(q) ||
+        String(s.resident_code || "").toLowerCase().includes(q) ||
+        String(s.room_number || "").toLowerCase().includes(q) ||
+        String(s.bed_number || "").toLowerCase().includes(q)
+      );
+    });
+  }, [activeResidents, geyserEnabledResidentIds, geyserConfigObj, geyserFilter, geyserSearch]);
+
+  const geyserDraftCount = Object.keys(geyserDraftCharges).length;
+
   return (
     <main className="min-h-screen bg-slate-50 p-4 sm:p-6 lg:p-8">
       <div className="mx-auto max-w-7xl space-y-6">
@@ -501,6 +744,28 @@ export default function MeterReadingPage() {
 
             <button
               type="button"
+              onClick={() => {
+                setGeyserStandardInput(String(geyserStandardCharge));
+                setShowGeyserStandardModal(true);
+              }}
+              className="inline-flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800 shadow-sm transition hover:bg-amber-100"
+            >
+              <span>🔥</span>
+              Geyser Standard: <span className="font-bold text-amber-950">{formatMoney(geyserStandardCharge)}</span>
+              <span className="ml-1 text-xs font-normal text-amber-700 underline">Set</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab("geyser")}
+              className="inline-flex items-center gap-2 rounded-xl border border-orange-300 bg-orange-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-orange-700"
+            >
+              <span>🔥</span>
+              Geyser Add Rent
+            </button>
+
+            <button
+              type="button"
               onClick={openAddReadingModal}
               className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700"
             >
@@ -526,7 +791,7 @@ export default function MeterReadingPage() {
         )}
 
         {/* Metric Cards */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
           <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
@@ -588,6 +853,23 @@ export default function MeterReadingPage() {
               {monthSummary.billedCount} linked to rent bills
             </p>
           </div>
+
+          <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Geyser Billing
+              </span>
+              <span className={`rounded-xl p-2.5 ${geyserEnabled ? "bg-amber-50 text-amber-600" : "bg-slate-100 text-slate-500"}`}>
+                🔥
+              </span>
+            </div>
+            <p className={`mt-3 text-2xl font-bold ${geyserEnabled ? "text-amber-600" : "text-slate-500"}`}>
+              {geyserEnabled ? "Enabled" : "Disabled"}
+            </p>
+            <p className="mt-1 text-xs text-slate-500">
+              {geyserEnabledCount} / {activeResidents.length} residents · Std {formatMoney(geyserStandardCharge)}
+            </p>
+          </div>
         </div>
 
         {/* Tab Selector */}
@@ -631,6 +913,29 @@ export default function MeterReadingPage() {
               }`}
             >
               {enabledStudentsCount} selected
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("geyser")}
+            className={`flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-4 py-3.5 text-sm font-bold transition sm:px-5 ${
+              activeTab === "geyser"
+                ? "border-orange-600 text-orange-600"
+                : "border-transparent text-slate-500 hover:text-slate-800"
+            }`}
+          >
+            <span>🔥</span> Geyser Billing
+            <span
+              className={`ml-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                !geyserEnabled
+                  ? "bg-slate-100 text-slate-500"
+                  : activeTab === "geyser"
+                  ? "bg-orange-100 text-orange-800"
+                  : "bg-amber-50 text-amber-700"
+              }`}
+            >
+              {geyserEnabled ? `${geyserEnabledCount} enabled` : "Disabled"}
             </span>
           </button>
         </div>
@@ -1009,6 +1314,326 @@ export default function MeterReadingPage() {
           </div>
         )}
 
+        {/* Tab 3: Geyser Billing & Resident Charges */}
+        {activeTab === "geyser" && (
+          <div className="space-y-5">
+            {/* Geyser Master Control Banner */}
+            <div className={`rounded-3xl border p-5 shadow-sm ${
+              geyserEnabled
+                ? "border-amber-200 bg-amber-50/70 text-slate-800"
+                : "border-slate-200 bg-slate-100/80 text-slate-700"
+            }`}>
+              <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                <div className="flex items-start gap-3.5">
+                  <div className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-lg font-bold text-white shadow-sm ${
+                    geyserEnabled ? "bg-orange-600" : "bg-slate-500"
+                  }`}>
+                    🔥
+                  </div>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h4 className="text-base font-bold text-slate-900">
+                        Geyser Billing Settings
+                      </h4>
+                      <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                        geyserEnabled
+                          ? "bg-emerald-100 text-emerald-800"
+                          : "bg-slate-200 text-slate-700"
+                      }`}>
+                        {geyserEnabled ? "Enabled" : "Disabled"}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-sm leading-relaxed text-slate-600">
+                      Set the <strong>Standard Geyser Charge</strong> ({formatMoney(geyserStandardCharge)}) and customize it per resident below. You can reduce or increase any resident&apos;s charge. Enabled residents will automatically have their geyser charge added to their monthly Rent bills.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    disabled={savingGeyser}
+                    onClick={() => {
+                      setGeyserStandardInput(String(geyserStandardCharge));
+                      setShowGeyserStandardModal(true);
+                    }}
+                    className="rounded-xl border border-amber-300 bg-white px-4 py-2.5 text-xs font-bold text-amber-900 shadow-sm transition hover:bg-amber-100 disabled:opacity-50"
+                  >
+                    Set Standard Charge ({formatMoney(geyserStandardCharge)})
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={savingGeyser}
+                    onClick={handleToggleGlobalGeyser}
+                    className={`rounded-xl px-4 py-2.5 text-xs font-bold shadow-sm transition disabled:opacity-50 ${
+                      geyserEnabled
+                        ? "border border-red-200 bg-red-50 text-red-700 hover:bg-red-100"
+                        : "bg-emerald-600 text-white hover:bg-emerald-700"
+                    }`}
+                  >
+                    {geyserEnabled ? "Disable Geyser Billing" : "Enable Geyser Billing"}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Filter and Bulk Actions Bar */}
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setGeyserFilter("all")}
+                  className={`rounded-xl px-4 py-2 text-xs font-bold shadow-sm transition ${
+                    geyserFilter === "all"
+                      ? "bg-slate-900 text-white"
+                      : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                  }`}
+                >
+                  All Residents ({activeResidents.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGeyserFilter("enabled")}
+                  className={`rounded-xl px-4 py-2 text-xs font-bold shadow-sm transition ${
+                    geyserFilter === "enabled"
+                      ? "bg-orange-600 text-white"
+                      : "border border-amber-200 bg-white text-amber-800 hover:bg-amber-50"
+                  }`}
+                >
+                  🔥 Enabled ({geyserEnabledCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGeyserFilter("disabled")}
+                  className={`rounded-xl px-4 py-2 text-xs font-bold shadow-sm transition ${
+                    geyserFilter === "disabled"
+                      ? "bg-slate-700 text-white"
+                      : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                  }`}
+                >
+                  Disabled ({activeResidents.length - geyserEnabledCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGeyserFilter("custom")}
+                  className={`rounded-xl px-4 py-2 text-xs font-bold shadow-sm transition ${
+                    geyserFilter === "custom"
+                      ? "bg-indigo-600 text-white"
+                      : "border border-indigo-200 bg-white text-indigo-700 hover:bg-indigo-50"
+                  }`}
+                >
+                  Custom Rate ({geyserCustomCount})
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <input
+                  type="text"
+                  placeholder="Search resident, code, room..."
+                  value={geyserSearch}
+                  onChange={(e) => setGeyserSearch(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm text-slate-900 shadow-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-100 sm:w-60"
+                />
+                <button
+                  type="button"
+                  disabled={savingGeyser}
+                  onClick={() => handleToggleAllGeyserResidents(true)}
+                  className="rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-800 shadow-sm transition hover:bg-emerald-100 disabled:opacity-50"
+                >
+                  Enable All
+                </button>
+                <button
+                  type="button"
+                  disabled={savingGeyser}
+                  onClick={() => handleToggleAllGeyserResidents(false)}
+                  className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 shadow-sm transition hover:bg-slate-50 disabled:opacity-50"
+                >
+                  Disable All
+                </button>
+                {geyserCustomCount > 0 && (
+                  <button
+                    type="button"
+                    disabled={savingGeyser}
+                    onClick={handleResetAllGeyserCharges}
+                    className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-800 shadow-sm transition hover:bg-amber-100 disabled:opacity-50"
+                  >
+                    Reset All to Standard
+                  </button>
+                )}
+                {geyserDraftCount > 0 && (
+                  <button
+                    type="button"
+                    disabled={savingGeyser}
+                    onClick={handleSaveAllGeyserDrafts}
+                    className="rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-orange-700 disabled:opacity-50"
+                  >
+                    Save All Changes ({geyserDraftCount})
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Geyser Residents Table */}
+            <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm text-slate-700">
+                  <thead className="border-b border-slate-200 bg-slate-50/80 text-xs font-bold uppercase tracking-wider text-slate-700">
+                    <tr>
+                      <th className="px-5 py-4">Resident</th>
+                      <th className="px-5 py-4">Room & Bed</th>
+                      <th className="px-5 py-4 text-center">Geyser Status</th>
+                      <th className="px-5 py-4">Geyser Charge (PKR)</th>
+                      <th className="px-5 py-4 text-right">Monthly Bill Add-on</th>
+                      <th className="px-5 py-4 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {loading ? (
+                      <tr>
+                        <td colSpan={6} className="px-5 py-12 text-center font-medium text-slate-500">
+                          Loading residents...
+                        </td>
+                      </tr>
+                    ) : filteredGeyserResidents.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="px-5 py-14 text-center text-slate-500">
+                          No residents match the current filter.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredGeyserResidents.map((s) => {
+                        const isResidentEnabled = geyserEnabledResidentIds.includes(s.id);
+                        const savedCharge = getConfiguredGeyserCharge(geyserConfigObj, s.id);
+                        const isCustom = hasCustomGeyserCharge(geyserConfigObj, s.id);
+                        const draftValue = geyserDraftCharges[s.id];
+                        const displayValue = draftValue !== undefined ? draftValue : String(savedCharge);
+                        const hasDraftChange =
+                          draftValue !== undefined && Number(draftValue) !== savedCharge;
+                        const effectiveMonthly =
+                          geyserEnabled && isResidentEnabled ? savedCharge : 0;
+
+                        return (
+                          <tr key={s.id} className="transition hover:bg-slate-50/80">
+                            <td className="px-5 py-4">
+                              <p className="font-bold text-slate-900">{s.full_name}</p>
+                              <p className="font-mono text-xs text-slate-500">
+                                {s.resident_code || "—"}
+                              </p>
+                            </td>
+                            <td className="px-5 py-4">
+                              <span className="font-medium text-slate-800">
+                                Room {s.room_number || "—"}
+                              </span>
+                              {s.bed_number && (
+                                <span className="ml-1 text-xs text-slate-500">
+                                  (Bed {s.bed_number})
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-5 py-4 text-center">
+                              {isResidentEnabled ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-800">
+                                  🔥 Enabled
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-500">
+                                  ⚪ Disabled
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-5 py-4">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <div className="relative w-32">
+                                  <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-xs font-bold text-slate-400">
+                                    Rs
+                                  </span>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="1"
+                                    value={displayValue}
+                                    onChange={(e) =>
+                                      setGeyserDraftCharges((prev) => ({
+                                        ...prev,
+                                        [s.id]: e.target.value,
+                                      }))
+                                    }
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter" && hasDraftChange) {
+                                        e.preventDefault();
+                                        void handleSaveResidentGeyserCharge(s.id);
+                                      }
+                                    }}
+                                    className="w-full rounded-xl border border-slate-300 bg-white py-1.5 pl-8 pr-2.5 text-sm font-bold text-slate-900 shadow-2xs focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-100"
+                                  />
+                                </div>
+
+                                {hasDraftChange && (
+                                  <button
+                                    type="button"
+                                    disabled={savingGeyser}
+                                    onClick={() => void handleSaveResidentGeyserCharge(s.id)}
+                                    className="rounded-lg bg-orange-600 px-2.5 py-1.5 text-xs font-bold text-white shadow-2xs transition hover:bg-orange-700 disabled:opacity-50"
+                                  >
+                                    Save
+                                  </button>
+                                )}
+
+                                {isCustom ? (
+                                  <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-700">
+                                    Custom
+                                    <button
+                                      type="button"
+                                      disabled={savingGeyser}
+                                      onClick={() => void handleResetResidentGeyserCharge(s.id)}
+                                      className="underline hover:text-indigo-900"
+                                      title="Reset to Standard Charge"
+                                    >
+                                      Reset
+                                    </button>
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
+                                    Standard
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-5 py-4 text-right font-bold">
+                              {effectiveMonthly > 0 ? (
+                                <span className="text-orange-700">{formatMoney(effectiveMonthly)}</span>
+                              ) : (
+                                <span className="text-slate-400">
+                                  Rs 0 {!geyserEnabled ? "(Global Off)" : !isResidentEnabled ? "(Off)" : ""}
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-5 py-4 text-right">
+                              <button
+                                type="button"
+                                disabled={savingGeyser}
+                                onClick={() => void handleToggleResidentGeyser(s.id, isResidentEnabled)}
+                                className={`rounded-xl px-3.5 py-2 text-xs font-bold shadow-sm transition disabled:opacity-50 ${
+                                  isResidentEnabled
+                                    ? "border border-red-200 bg-red-50 text-red-700 hover:bg-red-100"
+                                    : "bg-emerald-600 text-white hover:bg-emerald-700"
+                                }`}
+                              >
+                                {isResidentEnabled ? "Disable" : "Enable"}
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Modal: Add or Edit Reading */}
         {showAddModal && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm">
@@ -1238,6 +1863,69 @@ export default function MeterReadingPage() {
                     className="rounded-xl bg-indigo-600 px-6 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-50"
                   >
                     {savingPrice ? "Saving..." : "Save Rate"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* Modal: Set Standard Geyser Charge */}
+        {showGeyserStandardModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm">
+            <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl border border-slate-200 bg-white p-4 shadow-2xl sm:p-8">
+              <div className="flex items-center justify-between border-b border-slate-200 pb-4">
+                <h3 className="text-xl font-bold text-slate-900">
+                  Set Standard Geyser Charge
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowGeyserStandardModal(false)}
+                  className="rounded-xl p-2 text-slate-400 transition hover:bg-slate-100"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveGeyserStandard} className="mt-5 space-y-4">
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
+                    Standard Monthly Geyser Charge (PKR)
+                  </label>
+                  <div className="relative mt-2">
+                    <span className="absolute inset-y-0 left-0 flex items-center pl-4 font-bold text-slate-400">
+                      Rs
+                    </span>
+                    <input
+                      type="number"
+                      step="1"
+                      min="0"
+                      required
+                      value={geyserStandardInput}
+                      onChange={(e) => setGeyserStandardInput(e.target.value)}
+                      placeholder="1500"
+                      className="w-full rounded-xl border border-slate-300 bg-white py-3 pl-12 pr-4 text-base font-bold text-slate-900 shadow-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-100"
+                    />
+                  </div>
+                  <p className="mt-2 text-xs text-slate-500">
+                    This standard charge applies to all enabled residents who do not have a custom override. You can still increase or reduce the charge for individual residents in the Geyser Billing tab.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-200 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowGeyserStandardModal(false)}
+                    className="rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingGeyserStandard}
+                    className="rounded-xl bg-orange-600 px-6 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700 disabled:opacity-50"
+                  >
+                    {savingGeyserStandard ? "Saving..." : "Save Standard Charge"}
                   </button>
                 </div>
               </form>

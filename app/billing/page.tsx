@@ -45,6 +45,11 @@ import {
   type MeterReadingConfig,
   DEFAULT_UNIT_RATE,
 } from "@/lib/meterReading";
+import {
+  getGeyserBillingConfig,
+  getResidentGeyserCharge,
+  type GeyserBillingConfig,
+} from "@/lib/geyserBilling";
 import FineWaiverManagement from "@/components/billing/FineWaiverManagement";
 import { calculateLateFee } from "@/lib/lateFee";
 import type { FineWaiverRequest } from "@/lib/fineWaivers";
@@ -270,6 +275,7 @@ function BillingContent() {
   const [beds, setBeds] = useState<GenericRow[]>([]);
   const [acBills, setAcBills] = useState<AcBill[]>([]);
   const [meterConfig, setMeterConfig] = useState<MeterReadingConfig | null>(null);
+  const [geyserConfig, setGeyserConfig] = useState<GeyserBillingConfig | null>(null);
   const [payments, setPayments] = useState<GenericRow[]>([]);
   const [receipts, setReceipts] = useState<GenericRow[]>([]);
   const [form, setForm] = useState<BillForm>(emptyForm);
@@ -375,6 +381,7 @@ function BillingContent() {
       receiptsResult,
       followupsResult,
       loadedMeterConfig,
+      loadedGeyserConfig,
       waiversResult,
     ] = await Promise.all([
       supabase
@@ -404,6 +411,7 @@ function BillingContent() {
         .select("id, bill_id, payment_id, resident_id, status, receipt_url, amount, created_at"),
       supabase.rpc("payment_followup_data"),
       getMeterReadingConfig(supabase),
+      getGeyserBillingConfig(supabase),
       supabase
         .from("fine_waiver_requests")
         .select("id, bill_id, resident_id, status, fine_amount, waived_amount, reason, created_at"),
@@ -541,6 +549,7 @@ function BillingContent() {
       setRooms((roomsResult.data ?? []) as GenericRow[]);
       setAcBills((acBillsResult.data ?? []) as AcBill[]);
       setMeterConfig(loadedMeterConfig);
+      setGeyserConfig(loadedGeyserConfig);
       setPayments((paymentsResult.data ?? []) as GenericRow[]);
       setReceipts((receiptsResult.data ?? []) as GenericRow[]);
       if (!waiversResult.error && Array.isArray(waiversResult.data)) {
@@ -1439,6 +1448,7 @@ function BillingContent() {
     setPreviousReadingEdited(false);
     const residentId = firstText(admission, ["resident_id"]);
     const isElectricityEnabled = isResidentElectricityEnabled(meterConfig, residentId);
+    const geyserCharge = getResidentGeyserCharge(geyserConfig, residentId);
     const currentMonth = form.billing_month || billingMonthOf();
     const recordedMeter = isElectricityEnabled
       ? findRecordedMeterReading(admissionId, residentId, currentMonth)
@@ -1472,6 +1482,12 @@ function BillingContent() {
         ? ""
         : "0",
       electricity_amount: isElectricityEnabled ? current.electricity_amount : "0",
+      other_amount:
+        !editingId && current.bill_type !== "Security Deposit" && geyserCharge > 0
+          ? String(geyserCharge)
+          : !editingId && current.bill_type !== "Security Deposit"
+          ? "0"
+          : current.other_amount,
     }));
   }
 
@@ -2859,6 +2875,13 @@ function BillingContent() {
                     className={inputClass}
                     placeholder="0"
                   />
+                  {form.bill_type !== "Security Deposit" &&
+                    form.resident_id &&
+                    getResidentGeyserCharge(geyserConfig, form.resident_id) > 0 && (
+                      <p className="mt-1 text-xs font-medium text-amber-700">
+                        🔥 Geyser Billing configured: {money(getResidentGeyserCharge(geyserConfig, form.resident_id))}
+                      </p>
+                    )}
                 </Field>
 
                 {form.bill_type !== "Security Deposit" && (
