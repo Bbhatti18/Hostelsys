@@ -57,6 +57,7 @@ type Bill = {
   total_amount: number;
   bill_status: string;
   bill_type?: string;
+  notes?: string | null;
   paid: number;
   outstanding: number;
   displayStatus: string;
@@ -219,6 +220,7 @@ export default function ResidentPaymentsPage() {
         total_amount: total,
         bill_status: firstText(row, ["bill_status"]),
         bill_type: firstText(row, ["bill_type"]),
+        notes: firstText(row, ["notes"]) || null,
         paid,
         outstanding: Math.max(roundMoney(total - paid), 0),
         displayStatus: cancelled ? "Cancelled" : deriveBillStatus(total, paid, firstText(row, ["due_date"]), firstText(row, ["bill_status"])),
@@ -834,7 +836,17 @@ export default function ResidentPaymentsPage() {
               money(bill.rent_amount),
               money(bill.electricity_amount),
               money(bill.ac_amount),
-              money(bill.other_amount),
+              <div key={`oth-${bill.id}`}>
+                <span>{money(bill.other_amount)}</span>
+                {Number(bill.other_amount) > 0 && bill.notes && (
+                  <p
+                    className="mt-0.5 max-w-[160px] truncate text-[10px] text-slate-500"
+                    title={bill.notes}
+                  >
+                    {bill.notes}
+                  </p>
+                )}
+              </div>,
               money(bill.discount_amount),
               fine.accruedFine > 0 ? (
                 fine.payableFine === 0 ? (

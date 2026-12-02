@@ -41,6 +41,7 @@ export type FinancialLineItem = {
   dueDate: string | null;
   status: BillLifecycleStatus;
   month: string;
+  description?: string | null;
 };
 
 export type ResidentFinancialSummary = {
@@ -303,11 +304,20 @@ export function buildResidentFinancialSummary({
       utilityItems.push({ id: `${item.id}-${kind}`, title: `${kind} · ${item.month || "Bill"}`, amount: outstanding, dueDate: item.dueDate, status: outstanding === 0 ? "Paid" : item.status, month: item.month });
     }
 
+    const billNotes = value(item.bill, "notes") ? String(value(item.bill, "notes")).trim() : null;
     for (const [kind, grossAmount, netAmount] of [["Maintenance charges", maintenance, netMaintenance], ["Other charges", other, netOther]] as const) {
       if (grossAmount <= 0) continue;
       const outstanding = Math.max(roundMoney(netAmount - paymentRemaining), 0);
       paymentRemaining = Math.max(roundMoney(paymentRemaining - netAmount), 0);
-      otherItems.push({ id: `${item.id}-${kind}`, title: `${kind} · ${item.month || "Bill"}`, amount: outstanding, dueDate: item.dueDate, status: outstanding === 0 ? "Paid" : item.status, month: item.month });
+      otherItems.push({
+        id: `${item.id}-${kind}`,
+        title: `${kind} · ${item.month || "Bill"}`,
+        amount: outstanding,
+        dueDate: item.dueDate,
+        status: outstanding === 0 ? "Paid" : item.status,
+        month: item.month,
+        description: kind === "Other charges" ? billNotes : null,
+      });
     }
 
     const billFine = calculateBillFineSummary(item.bill, item.balance, fineWaivers);

@@ -95,3 +95,43 @@ export function deleteUnapprovedBills(billIds: string[]) {
   });
 }
 
+export type AdditionalChargeOutcome = {
+  residentId: string;
+  residentName: string;
+  billId: string | null;
+  billNumber: string | null;
+  mode: "updated_existing" | "created_new" | "skipped";
+  emailStatus:
+    | "sent"
+    | "skipped"
+    | "configuration_required"
+    | "failed"
+    | "not_attempted";
+  reason: string | null;
+};
+
+export type AdditionalChargesResult = {
+  billingMonth: string;
+  amount: number;
+  description: string;
+  appliedCount: number;
+  emailedCount: number;
+  skippedCount: number;
+  emailConfigurationRequired: boolean;
+  outcomes: AdditionalChargeOutcome[];
+};
+
+export function sendAdditionalCharges(payload: {
+  residentIds: string[];
+  billingMonth: string;
+  amount: number;
+  description: string;
+  dueDate?: string;
+  releaseImmediately?: boolean;
+}) {
+  return postJson<AdditionalChargesResult>(
+    "/api/billing/additional-charges",
+    payload,
+  );
+}
+

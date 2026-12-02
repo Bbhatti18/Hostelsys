@@ -803,7 +803,17 @@ export default function ResidentBillsPage() {
                         <td className="px-4 py-4 text-sm">{money(bill.rent_amount)}</td>
                         <td className="px-4 py-4 text-sm">{money(bill.electricity_amount)}</td>
                         <td className="px-4 py-4 text-sm">{money(bill.ac_amount)}</td>
-                        <td className="px-4 py-4 text-sm">{money(bill.other_amount)}</td>
+                        <td className="px-4 py-4 text-sm">
+                          <span>{money(bill.other_amount)}</span>
+                          {Number(bill.other_amount) > 0 && bill.notes && (
+                            <p
+                              className="mt-0.5 max-w-[160px] truncate text-[10px] text-slate-500"
+                              title={bill.notes}
+                            >
+                              {bill.notes}
+                            </p>
+                          )}
+                        </td>
                         <td className="px-4 py-4 text-sm">{money(bill.discount_amount)}</td>
                         <td className="px-4 py-4 text-sm">
                           {bill.accrued_fine > 0 && Number(bill.balance_amount) > 0 ? (
@@ -1122,7 +1132,16 @@ export default function ResidentBillsPage() {
               </div>
             )}
             <p className="mt-5 text-sm font-semibold">Status: {selectedBill.bill_status}</p>
-            {selectedBill.notes && <p className="mt-3 text-sm text-slate-600">{selectedBill.notes}</p>}
+            {selectedBill.notes && (
+              <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50/70 p-4 text-sm text-amber-950">
+                <p className="text-xs font-bold uppercase tracking-wider text-amber-800">
+                  Charge Description / Notes
+                </p>
+                <p className="mt-1 whitespace-pre-line text-sm text-slate-800">
+                  {selectedBill.notes}
+                </p>
+              </div>
+            )}
           </section>
         )}
 

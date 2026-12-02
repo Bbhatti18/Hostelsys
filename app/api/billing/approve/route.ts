@@ -71,7 +71,7 @@ export async function POST(request: NextRequest) {
     const { data: bills, error: billsError } = await supabaseAdmin
       .from("bills")
       .select(
-        "id, bill_number, resident_id, admission_id, billing_month, due_date, rent_amount, electricity_amount, ac_amount, other_amount, discount_amount, total_amount, paid_amount, balance_amount, bill_status",
+        "id, bill_number, resident_id, admission_id, billing_month, due_date, rent_amount, electricity_amount, ac_amount, other_amount, discount_amount, total_amount, paid_amount, balance_amount, bill_status, notes",
       )
       .in("id", billIds);
 
@@ -181,6 +181,7 @@ export async function POST(request: NextRequest) {
         totalAmount: money(bill.total_amount),
         paidAmount: money(bill.paid_amount),
         balanceAmount: money(bill.balance_amount),
+        notes: text(bill.notes) || null,
         portalUrl: portalUrl(),
         hostelName: hostelName(),
       });

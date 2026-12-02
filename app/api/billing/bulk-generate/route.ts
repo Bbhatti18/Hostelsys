@@ -73,7 +73,7 @@ export async function POST(request: NextRequest) {
         .order("created_at", { ascending: true }),
       supabaseAdmin
         .from("bills")
-        .select("id, admission_id, bill_status")
+        .select("id, admission_id, bill_type, bill_status, rent_amount, other_amount, paid_amount, discount_amount, notes, additional_receipt_id")
         .eq("billing_month", billingMonth),
     ]);
 
@@ -101,11 +101,28 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const billedAdmissionIds = new Set(
-      (billsResult.data ?? [])
-        .filter((bill) => text(bill.bill_status).toLowerCase() !== "cancelled")
-        .map((bill) => text(bill.admission_id)),
+    const nonCancelledBills = (billsResult.data ?? []).filter(
+      (bill) => text(bill.bill_status).toLowerCase() !== "cancelled" && !bill.additional_receipt_id,
     );
+    const upgradeableOtherBillByAdmission = new Map<
+      string,
+      (typeof nonCancelledBills)[number]
+    >();
+    const billedAdmissionIds = new Set<string>();
+    for (const bill of nonCancelledBills) {
+      const aid = text(bill.admission_id);
+      if (!aid) continue;
+      if (
+        bill.bill_type === "Other Charges" &&
+        Number(bill.rent_amount || 0) === 0 &&
+        Number(bill.paid_amount || 0) === 0 &&
+        !upgradeableOtherBillByAdmission.has(aid)
+      ) {
+        upgradeableOtherBillByAdmission.set(aid, bill);
+      } else {
+        billedAdmissionIds.add(aid);
+      }
+    }
 
     const residentIds = [...new Set(admissions.map((row) => text(row.resident_id)))];
     const admissionIds = admissions.map((row) => text(row.id));
@@ -145,9 +162,20 @@ export async function POST(request: NextRequest) {
     const generatedAt = new Date();
     const timestamp = generatedAt.toISOString();
     const skipped: SkippedBill[] = [];
+    const upgradedBills: Array<{
+      id: string;
+      bill_number: string;
+      resident_id: string;
+      admission_id: string;
+      billing_month: string;
+      total_amount: number;
+      due_date: string;
+      bill_status: string;
+    }> = [];
     const rows: (Record<string, unknown> & { _reading_id?: string | null })[] = [];
 
-    admissions.forEach((admission, index) => {
+    for (let index = 0; index < admissions.length; index += 1) {
+      const admission = admissions[index];
       const admissionId = text(admission.id);
       const residentId = text(admission.resident_id);
       const resident = residentById.get(residentId);
@@ -155,11 +183,11 @@ export async function POST(request: NextRequest) {
 
       if (!resident) {
         skipped.push({ admissionId, residentName, reason: "Resident profile was not found." });
-        return;
+        continue;
       }
       if (text(resident.status).toLowerCase() === "archived") {
         skipped.push({ admissionId, residentName, reason: "Resident is archived." });
-        return;
+        continue;
       }
       if (billedAdmissionIds.has(admissionId)) {
         skipped.push({
@@ -167,7 +195,7 @@ export async function POST(request: NextRequest) {
           residentName,
           reason: "A bill already exists for this month.",
         });
-        return;
+        continue;
       }
 
       let dueDate: string;
@@ -175,7 +203,7 @@ export async function POST(request: NextRequest) {
         dueDate = rentDueDate(text(admission.admission_date), billingMonth);
       } catch {
         skipped.push({ admissionId, residentName, reason: "Invalid admission date or billing month before admission." });
-        return;
+        continue;
       }
       const rent =
         amount(admission.monthly_rent) || contractRentByAdmission.get(admissionId) || 0;
@@ -185,7 +213,7 @@ export async function POST(request: NextRequest) {
           residentName,
           reason: "No monthly rent is set on the admission or contract.",
         });
-        return;
+        continue;
       }
 
       const isElectricityEnabled = isResidentElectricityEnabled(meterConfig, residentId);
@@ -204,8 +232,53 @@ export async function POST(request: NextRequest) {
         }
       }
 
+      const existingOtherBill = upgradeableOtherBillByAdmission.get(admissionId);
+      const existingOtherAmount = existingOtherBill ? amount(existingOtherBill.other_amount) : 0;
       const geyserCharge = getResidentGeyserCharge(geyserConfig, residentId);
-      const totalBillAmount = roundMoney(rent + meterCharge + geyserCharge);
+      const combinedOtherAmount = roundMoney(existingOtherAmount + geyserCharge);
+      const existingDiscount = existingOtherBill ? amount(existingOtherBill.discount_amount) : 0;
+      const totalBillAmount = Math.max(
+        roundMoney(rent + meterCharge + combinedOtherAmount - existingDiscount),
+        0,
+      );
+      const generatedNote = `Bulk generated on ${timestamp.slice(0, 10)} by ${staff.email}. Admission-cycle due date ${dueDate}.${meterCharge > 0 ? ` Includes electricity meter charges: Rs ${meterCharge.toLocaleString()}.` : ""}${geyserCharge > 0 ? ` Includes geyser charges: Rs ${geyserCharge.toLocaleString()}.` : ""}`;
+
+      if (existingOtherBill) {
+        const mergedNotes = [text(existingOtherBill.notes), generatedNote].filter(Boolean).join("\n");
+        const { data: upgradedBill, error: upgradeError } = await supabaseAdmin
+          .from("bills")
+          .update({
+            bill_type: "Rent",
+            rent_amount: rent,
+            ac_amount: meterCharge,
+            other_amount: combinedOtherAmount,
+            total_amount: totalBillAmount,
+            balance_amount: totalBillAmount,
+            due_date: dueDate,
+            notes: mergedNotes,
+            updated_at: timestamp,
+          })
+          .eq("id", existingOtherBill.id)
+          .select("id, bill_number, resident_id, admission_id, billing_month, total_amount, due_date, bill_status")
+          .single();
+
+        if (upgradeError || !upgradedBill) {
+          skipped.push({
+            admissionId,
+            residentName,
+            reason: upgradeError?.message || "Pre-existing additional charge bill could not be merged with monthly rent.",
+          });
+          continue;
+        }
+        if (matchedReadingId) {
+          await supabaseAdmin
+            .from("ac_bills")
+            .update({ bill_id: upgradedBill.id })
+            .eq("id", matchedReadingId);
+        }
+        upgradedBills.push(upgradedBill);
+        continue;
+      }
 
       rows.push({
         bill_number: billNumber(billingMonth, index),
@@ -215,21 +288,21 @@ export async function POST(request: NextRequest) {
         rent_amount: rent,
         electricity_amount: 0,
         ac_amount: meterCharge,
-        other_amount: geyserCharge,
+        other_amount: combinedOtherAmount,
         discount_amount: 0,
         total_amount: totalBillAmount,
         paid_amount: 0,
         balance_amount: totalBillAmount,
         due_date: dueDate,
         bill_status: PENDING_APPROVAL,
-        notes: `Bulk generated on ${timestamp.slice(0, 10)} by ${staff.email}. Admission-cycle due date ${dueDate}.${meterCharge > 0 ? ` Includes electricity meter charges: Rs ${meterCharge.toLocaleString()}.` : ""}${geyserCharge > 0 ? ` Includes geyser charges: Rs ${geyserCharge.toLocaleString()}.` : ""}`,
+        notes: generatedNote,
         created_at: timestamp,
         updated_at: timestamp,
         _reading_id: matchedReadingId,
       });
-    });
+    }
 
-    if (rows.length === 0) {
+    if (rows.length === 0 && upgradedBills.length === 0) {
       return apiJson({
         billingMonth,
         created: [],
@@ -239,37 +312,44 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    const billInsertPayloads = rows.map(({ _reading_id, ...billData }) => billData);
-    const { data: created, error: insertError } = await supabaseAdmin
-      .from("bills")
-      .insert(billInsertPayloads)
-      .select("id, bill_number, resident_id, admission_id, billing_month, total_amount, due_date, bill_status");
+    let created: typeof upgradedBills = [];
+    if (rows.length > 0) {
+      const billInsertPayloads = rows.map(({ _reading_id, ...billData }) => billData);
+      const { data: insertedRows, error: insertError } = await supabaseAdmin
+        .from("bills")
+        .insert(billInsertPayloads)
+        .select("id, bill_number, resident_id, admission_id, billing_month, total_amount, due_date, bill_status");
 
-    if (insertError) {
-      console.error("[billing] Bulk bill generation failed.", {
-        billingMonth,
-        attempted: billInsertPayloads.length,
-        message: insertError.message,
-      });
-      return apiError(
-        "The bills could not be generated. No bills were created; please try again.",
-        500,
-      );
-    }
+      if (insertError) {
+        console.error("[billing] Bulk bill generation failed.", {
+          billingMonth,
+          attempted: billInsertPayloads.length,
+          message: insertError.message,
+        });
+        return apiError(
+          "The bills could not be generated. No bills were created; please try again.",
+          500,
+        );
+      }
 
-    // Link created bills to their meter readings:
-    for (const createdBill of created ?? []) {
-      const originalRow = rows.find((r) => r.admission_id === createdBill.admission_id);
-      if (originalRow?._reading_id) {
-        await supabaseAdmin
-          .from("ac_bills")
-          .update({ bill_id: createdBill.id })
-          .eq("id", originalRow._reading_id);
+      created = insertedRows ?? [];
+
+      // Link created bills to their meter readings:
+      for (const createdBill of created) {
+        const originalRow = rows.find((r) => r.admission_id === createdBill.admission_id);
+        if (originalRow?._reading_id) {
+          await supabaseAdmin
+            .from("ac_bills")
+            .update({ bill_id: createdBill.id })
+            .eq("id", originalRow._reading_id);
+        }
       }
     }
 
+    const allGenerated = [...upgradedBills, ...created];
+
     const notificationResults = await Promise.allSettled(
-      (created ?? []).map((bill) =>
+      allGenerated.map((bill) =>
         notifyResidentEvent("bill_generated", bill.id, { channels: ["email"] }),
       ),
     );
@@ -284,20 +364,20 @@ export async function POST(request: NextRequest) {
       console.warn("[billing] Some bill notifications were not delivered.", {
         billingMonth,
         failed: notificationFailures,
-        attempted: created?.length ?? 0,
+        attempted: allGenerated.length,
       });
     }
     console.info("[billing] Bulk bills generated.", {
       billingMonth,
-      created: created?.length ?? 0,
+      created: allGenerated.length,
       skipped: skipped.length,
       by: staff.email,
     });
 
     return apiJson({
       billingMonth,
-      created: created ?? [],
-      createdCount: created?.length ?? 0,
+      created: allGenerated,
+      createdCount: allGenerated.length,
       skipped,
       activeAdmissionCount: admissions.length,
     });

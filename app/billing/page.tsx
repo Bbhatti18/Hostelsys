@@ -34,6 +34,7 @@ import {
   approveBills,
   deleteUnapprovedBills,
   generateBillsForMonth,
+  sendAdditionalCharges,
   type ApprovalResult,
   type BulkGenerateResult,
 } from "@/lib/billingActions";
@@ -313,6 +314,16 @@ function BillingContent() {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [generating, setGenerating] = useState(false);
   const [showBulkGenerateModal, setShowBulkGenerateModal] = useState(false);
+  const [showAdditionalChargeModal, setShowAdditionalChargeModal] = useState(false);
+  const [additionalResidentIds, setAdditionalResidentIds] = useState<string[]>([]);
+  const [additionalResidentSearch, setAdditionalResidentSearch] = useState("");
+  const [additionalMonth, setAdditionalMonth] = useState(billingMonthOf());
+  const [additionalAmount, setAdditionalAmount] = useState("");
+  const [additionalDescription, setAdditionalDescription] = useState("");
+  const [additionalDueDate, setAdditionalDueDate] = useState("");
+  const [additionalReleaseImmediately, setAdditionalReleaseImmediately] = useState(true);
+  const [sendingAdditional, setSendingAdditional] = useState(false);
+  const [formReleaseImmediately, setFormReleaseImmediately] = useState(true);
   const [bulkTargetMonth, setBulkTargetMonth] = useState(billingMonthOf());
   const [approvingIds, setApprovingIds] = useState<string[]>([]);
   const [deletingBillIds, setDeletingBillIds] = useState<string[]>([]);
@@ -579,6 +590,14 @@ function BillingContent() {
   );
 
   const computed = useMemo(() => {
+    if (form.bill_type === "Other Charges") {
+      const subtotal = numberValue(form.other_amount);
+      const total = Math.max(subtotal - numberValue(form.discount_amount), 0);
+      const paid = Math.min(numberValue(form.paid_amount), total);
+      const balance = Math.max(total - paid, 0);
+      return { subtotal, total, paid, balance, units: 0, acAmount: 0, electricityAmount: 0 };
+    }
+
     const units = Math.max(
       roundMoney(numberValue(form.current_reading) - numberValue(form.previous_reading)),
       0,
@@ -655,7 +674,12 @@ function BillingContent() {
         monthFilter === "All" || bill.billing_month === monthFilter;
 
       const matchesType =
-        typeFilter === "All" || (typeFilter === "Rent" && (!bill.bill_type || bill.bill_type === "Rent")) || bill.bill_type === typeFilter;
+        typeFilter === "All" ||
+        (typeFilter === "Rent" &&
+          (!bill.bill_type ||
+            bill.bill_type === "Rent" ||
+            bill.bill_type === "Other Charges")) ||
+        bill.bill_type === typeFilter;
 
       return matchesSearch && matchesStatus && matchesMonth && matchesType;
     });
@@ -1272,10 +1296,88 @@ function BillingContent() {
       bill_type: typeFilter === "Security Deposit" ? "Security Deposit" : "Rent",
       billing_month: typeFilter === "Security Deposit" ? "Security Deposit" : billingMonthOf(),
     });
+    setFormReleaseImmediately(true);
     setPreviousReadingEdited(false);
     setShowForm(true);
     setMessage("");
     setError("");
+  }
+
+  function openAdditionalChargeModal() {
+    const activeIds = admissions
+      .filter((a) => a.status === "Active" || a.status === "Pending")
+      .map((a) => firstText(a, ["resident_id"]))
+      .filter(Boolean);
+    setAdditionalResidentIds(activeIds.length === 1 ? activeIds : []);
+    setAdditionalResidentSearch("");
+    setAdditionalMonth(billingMonthOf());
+    setAdditionalAmount("");
+    setAdditionalDescription("");
+    setAdditionalDueDate("");
+    setAdditionalReleaseImmediately(true);
+    setShowAdditionalChargeModal(true);
+    setMessage("");
+    setError("");
+  }
+
+  async function handleSubmitAdditionalCharges(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (sendingAdditional) return;
+    const amt = numberValue(additionalAmount);
+    const desc = additionalDescription.trim();
+    if (additionalResidentIds.length === 0) {
+      setError("Select at least one resident to send additional charges.");
+      return;
+    }
+    if (amt <= 0) {
+      setError("Additional charge amount must be greater than 0.");
+      return;
+    }
+    if (!desc) {
+      setError("Please enter a description of the charges.");
+      return;
+    }
+
+    setSendingAdditional(true);
+    setError("");
+    setMessage("");
+    try {
+      const res = await sendAdditionalCharges({
+        residentIds: additionalResidentIds,
+        billingMonth: additionalMonth,
+        amount: amt,
+        description: desc,
+        dueDate: additionalDueDate.trim() || undefined,
+        releaseImmediately: additionalReleaseImmediately,
+      });
+
+      const skippedFailures = res.outcomes.filter((o) => o.mode === "skipped");
+      pushToast(
+        res.appliedCount > 0 ? "success" : "error",
+        res.appliedCount > 0
+          ? `Additional charge (${money(res.amount)}) sent to ${res.appliedCount} resident${res.appliedCount === 1 ? "" : "s"}`
+          : "No additional charges were applied",
+        [
+          res.emailedCount > 0 ? `${res.emailedCount} email(s) sent` : "",
+          res.emailConfigurationRequired ? "Email not configured on server" : "",
+          skippedFailures.length > 0 ? `${skippedFailures.length} skipped (${skippedFailures[0].reason})` : "",
+        ]
+          .filter(Boolean)
+          .join(" · ") || undefined,
+      );
+
+      if (res.appliedCount > 0) {
+        setShowAdditionalChargeModal(false);
+        await refresh();
+      }
+    } catch (err) {
+      const detail =
+        err instanceof Error ? err.message : "Failed to send additional charges.";
+      setError(detail);
+      pushToast("error", "Failed to send additional charges", detail);
+    } finally {
+      setSendingAdditional(false);
+    }
   }
 
   async function openEditForm(bill: Bill) {
@@ -1454,41 +1556,57 @@ function BillingContent() {
       ? findRecordedMeterReading(admissionId, residentId, currentMonth)
       : null;
 
-    setForm((current) => ({
-      ...current,
-      admission_id: admissionId,
-      resident_id: residentId,
-      room_id: firstText(admission, ["room_id"]),
-      rent_amount: firstText(admission, [
-        "monthly_rent",
-        "rent_amount",
-      ]),
-      previous_reading: recordedMeter
-        ? String(recordedMeter.previous_reading)
-        : isElectricityEnabled
-        ? latestPreviousReading(admissionId, current.billing_month, residentId)
-        : "",
-      current_reading: recordedMeter
-        ? String(recordedMeter.current_reading)
-        : "",
-      rate_per_unit: recordedMeter
-        ? String(recordedMeter.rate_per_unit)
-        : isElectricityEnabled
-        ? String(meterConfig?.default_unit_rate || DEFAULT_UNIT_RATE)
-        : "",
-      ac_amount: recordedMeter
-        ? String(recordedMeter.total_amount)
-        : isElectricityEnabled
-        ? ""
-        : "0",
-      electricity_amount: isElectricityEnabled ? current.electricity_amount : "0",
-      other_amount:
-        !editingId && current.bill_type !== "Security Deposit" && geyserCharge > 0
-          ? String(geyserCharge)
-          : !editingId && current.bill_type !== "Security Deposit"
-          ? "0"
-          : current.other_amount,
-    }));
+    setForm((current) => {
+      if (current.bill_type === "Other Charges") {
+        return {
+          ...current,
+          admission_id: admissionId,
+          resident_id: residentId,
+          room_id: firstText(admission, ["room_id"]),
+          rent_amount: "0",
+          previous_reading: "",
+          current_reading: "",
+          rate_per_unit: "",
+          ac_amount: "0",
+          electricity_amount: "0",
+        };
+      }
+      return {
+        ...current,
+        admission_id: admissionId,
+        resident_id: residentId,
+        room_id: firstText(admission, ["room_id"]),
+        rent_amount: firstText(admission, [
+          "monthly_rent",
+          "rent_amount",
+        ]),
+        previous_reading: recordedMeter
+          ? String(recordedMeter.previous_reading)
+          : isElectricityEnabled
+          ? latestPreviousReading(admissionId, current.billing_month, residentId)
+          : "",
+        current_reading: recordedMeter
+          ? String(recordedMeter.current_reading)
+          : "",
+        rate_per_unit: recordedMeter
+          ? String(recordedMeter.rate_per_unit)
+          : isElectricityEnabled
+          ? String(meterConfig?.default_unit_rate || DEFAULT_UNIT_RATE)
+          : "",
+        ac_amount: recordedMeter
+          ? String(recordedMeter.total_amount)
+          : isElectricityEnabled
+          ? ""
+          : "0",
+        electricity_amount: isElectricityEnabled ? current.electricity_amount : "0",
+        other_amount:
+          !editingId && current.bill_type !== "Security Deposit" && geyserCharge > 0
+            ? String(geyserCharge)
+            : !editingId && current.bill_type !== "Security Deposit"
+            ? "0"
+            : current.other_amount,
+      };
+    });
   }
 
   async function saveBill(event: FormEvent<HTMLFormElement>) {
@@ -1509,6 +1627,60 @@ function BillingContent() {
       );
       setSaving(false);
       return;
+    }
+
+    if (!editingId && form.bill_type === "Other Charges") {
+      const chargeAmt = numberValue(form.other_amount);
+      const chargeDesc = form.notes.trim();
+      if (chargeAmt <= 0) {
+        setError("Additional charge amount must be greater than 0.");
+        setSaving(false);
+        return;
+      }
+      if (!chargeDesc) {
+        setError("Please provide a description of the additional charges.");
+        setSaving(false);
+        return;
+      }
+      try {
+        const res = await sendAdditionalCharges({
+          residentIds: [form.resident_id],
+          billingMonth: form.billing_month,
+          amount: chargeAmt,
+          description: chargeDesc,
+          dueDate: form.due_date,
+          releaseImmediately: formReleaseImmediately,
+        });
+        if (res.appliedCount === 0) {
+          setError(res.outcomes[0]?.reason || "Could not send additional charge.");
+          setSaving(false);
+          return;
+        }
+        const outcome = res.outcomes[0];
+        setMessage(
+          `Additional charge (${money(chargeAmt)}) ${
+            outcome?.mode === "updated_existing"
+              ? "added to resident's monthly bill"
+              : "created as Additional Bill"
+          }.${res.emailedCount > 0 ? " Email sent to resident." : ""}`,
+        );
+        pushToast(
+          "success",
+          "Additional charge saved",
+          `${outcome?.residentName ?? "Resident"} · ${money(chargeAmt)}`,
+        );
+        setShowForm(false);
+        setForm(emptyForm);
+        setSaving(false);
+        await refresh();
+        return;
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : "Failed to save additional bill.",
+        );
+        setSaving(false);
+        return;
+      }
     }
 
     const meterSupplied = Boolean(
@@ -2013,23 +2185,32 @@ function BillingContent() {
           </div>
 
           {billingTab === "bills" && (
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <div className="flex flex-wrap gap-3 items-center">
               {typeFilter !== "Security Deposit" && (
-                <button
-                  type="button"
-                  onClick={() => void handleGenerateAll()}
-                  disabled={generating}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-5 py-3 text-sm font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {generating ? (
-                    <>
-                      <Spinner />
-                      Generating bills...
-                    </>
-                  ) : (
-                    <>Generate All Bills</>
-                  )}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={openAdditionalChargeModal}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-5 py-3 text-sm font-semibold text-amber-800 transition hover:bg-amber-100"
+                  >
+                    + Send Additional Charges
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleGenerateAll()}
+                    disabled={generating}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-5 py-3 text-sm font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {generating ? (
+                      <>
+                        <Spinner />
+                        Generating bills...
+                      </>
+                    ) : (
+                      <>Generate All Bills</>
+                    )}
+                  </button>
+                </>
               )}
 
               <button
@@ -2408,6 +2589,228 @@ function BillingContent() {
           </div>
         )}
 
+        {showAdditionalChargeModal && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="additional-charge-title"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget && !sendingAdditional) {
+                setShowAdditionalChargeModal(false);
+              }
+            }}
+          >
+            <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl space-y-5">
+              <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4">
+                <div>
+                  <h3 id="additional-charge-title" className="text-lg font-bold text-slate-900">
+                    Send Additional Charges to Residents
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Add an extra charge with description to selected residents&apos; monthly bills (or create an Additional Bill if none exists for that month yet).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={sendingAdditional}
+                  onClick={() => setShowAdditionalChargeModal(false)}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <form onSubmit={handleSubmitAdditionalCharges} className="space-y-4">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                      Billing Month *
+                    </label>
+                    <input
+                      required
+                      type="month"
+                      value={additionalMonth}
+                      onChange={(e) => setAdditionalMonth(e.target.value)}
+                      className={inputClass}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                      Additional Charge Amount (PKR) *
+                    </label>
+                    <input
+                      required
+                      type="number"
+                      min="1"
+                      step="1"
+                      placeholder="e.g. 1500"
+                      value={additionalAmount}
+                      onChange={(e) => setAdditionalAmount(e.target.value)}
+                      className={inputClass}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                    Description of Charges *
+                  </label>
+                  <textarea
+                    required
+                    maxLength={500}
+                    rows={3}
+                    placeholder="Explain what this additional charge is for (e.g., Room Heater Usage, Geyser Extra, Maintenance / Repair, Mess Dues)..."
+                    value={additionalDescription}
+                    onChange={(e) => setAdditionalDescription(e.target.value)}
+                    className={inputClass}
+                  />
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2 items-center">
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                      Due Date (for new bills only, optional)
+                    </label>
+                    <input
+                      type="date"
+                      value={additionalDueDate}
+                      onChange={(e) => setAdditionalDueDate(e.target.value)}
+                      className={inputClass}
+                    />
+                  </div>
+                  <label className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-semibold text-slate-700 cursor-pointer mt-4 sm:mt-5">
+                    <input
+                      type="checkbox"
+                      checked={additionalReleaseImmediately}
+                      onChange={(e) => setAdditionalReleaseImmediately(e.target.checked)}
+                      className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+                    />
+                    Release to Resident Portal &amp; Email immediately
+                  </label>
+                </div>
+
+                <div className="space-y-2 rounded-xl border border-slate-200 p-3.5 bg-slate-50/70">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                      Select Residents ({additionalResidentIds.length} selected)
+                    </span>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const allActive = admissions
+                            .filter((a) => a.status === "Active" || a.status === "Pending")
+                            .map((a) => firstText(a, ["resident_id"]))
+                            .filter(Boolean);
+                          setAdditionalResidentIds([...new Set(allActive)]);
+                        }}
+                        className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                      >
+                        Select All Active
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAdditionalResidentIds([])}
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  </div>
+
+                  <input
+                    type="text"
+                    placeholder="Search resident name, email or room..."
+                    value={additionalResidentSearch}
+                    onChange={(e) => setAdditionalResidentSearch(e.target.value)}
+                    className={inputClass}
+                  />
+
+                  <div className="max-h-48 overflow-y-auto divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
+                    {(() => {
+                      const activeResIds = new Set(
+                        admissions
+                          .filter((a) => a.status === "Active" || a.status === "Pending")
+                          .map((a) => firstText(a, ["resident_id"])),
+                      );
+                      const q = additionalResidentSearch.trim().toLowerCase();
+                      const filtered = residents.filter((r) => {
+                        const rid = text(r.id);
+                        if (!activeResIds.has(rid) || r.status === "Archived") return false;
+                        if (!q) return true;
+                        return (
+                          residentName(r).toLowerCase().includes(q) ||
+                          text(r.email).toLowerCase().includes(q) ||
+                          text(r.resident_code).toLowerCase().includes(q)
+                        );
+                      });
+                      if (filtered.length === 0) {
+                        return (
+                          <p className="p-4 text-center text-xs text-slate-500">
+                            No matching active residents found.
+                          </p>
+                        );
+                      }
+                      return filtered.map((r) => {
+                        const rid = text(r.id);
+                        const checked = additionalResidentIds.includes(rid);
+                        return (
+                          <label
+                            key={rid}
+                            className="flex items-center justify-between gap-3 px-3 py-2 text-xs hover:bg-slate-50 cursor-pointer"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() =>
+                                  setAdditionalResidentIds((prev) =>
+                                    prev.includes(rid)
+                                      ? prev.filter((id) => id !== rid)
+                                      : [...prev, rid],
+                                  )
+                                }
+                                className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+                              />
+                              <span className="font-semibold text-slate-900 truncate">
+                                {residentName(r)}
+                              </span>
+                            </div>
+                            <span className="text-slate-500 truncate max-w-[200px]">
+                              {text(r.email) || "No email"}
+                            </span>
+                          </label>
+                        );
+                      });
+                    })()}
+                  </div>
+                </div>
+
+                <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end border-t border-slate-100 pt-3">
+                  <button
+                    type="button"
+                    disabled={sendingAdditional}
+                    onClick={() => setShowAdditionalChargeModal(false)}
+                    className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={sendingAdditional || additionalResidentIds.length === 0}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-amber-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-amber-700 transition disabled:opacity-50"
+                  >
+                    {sendingAdditional
+                      ? "Sending Charges..."
+                      : `Send Additional Charges (${additionalResidentIds.length})`}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
         {showBulkGenerateModal && (
           <div
             role="dialog"
@@ -2650,12 +3053,28 @@ function BillingContent() {
                     <select
                       required
                       value={form.bill_type || "Rent"}
-                      onChange={(event) =>
-                        updateField("bill_type", event.target.value)
-                      }
+                      disabled={Boolean(editingId)}
+                      onChange={(event) => {
+                        const nextType = event.target.value;
+                        if (nextType === "Other Charges") {
+                          setForm((current) => ({
+                            ...current,
+                            bill_type: nextType,
+                            rent_amount: "0",
+                            electricity_amount: "0",
+                            ac_amount: "0",
+                            previous_reading: "",
+                            current_reading: "",
+                            rate_per_unit: "",
+                          }));
+                        } else {
+                          updateField("bill_type", nextType);
+                        }
+                      }}
                       className={inputClass}
                     >
                       <option value="Rent">Rent</option>
+                      <option value="Other Charges">Additional Bill</option>
                       <option value="Security Deposit">Security Deposit</option>
                     </select>
                   </Field>
@@ -2711,7 +3130,7 @@ function BillingContent() {
                   </Field>
                 )}
 
-                {form.bill_type !== "Security Deposit" && (
+                {form.bill_type !== "Security Deposit" && form.bill_type !== "Other Charges" && (
                   <>
                     <Field label="Monthly Rent">
                       <input
@@ -2861,10 +3280,19 @@ function BillingContent() {
                   </>
                 )}
 
-                <Field label={form.bill_type === "Security Deposit" ? "Deposit Amount" : "Other Charges"}>
+                <Field
+                  label={
+                    form.bill_type === "Security Deposit"
+                      ? "Deposit Amount"
+                      : form.bill_type === "Other Charges"
+                      ? "Additional Charge Amount (PKR) *"
+                      : "Other Charges"
+                  }
+                >
                   <input
                     type="number"
-                    min="0"
+                    min={form.bill_type === "Other Charges" ? "1" : "0"}
+                    required={form.bill_type === "Other Charges"}
                     value={form.other_amount}
                     onChange={(event) =>
                       updateField(
@@ -2876,6 +3304,7 @@ function BillingContent() {
                     placeholder="0"
                   />
                   {form.bill_type !== "Security Deposit" &&
+                    form.bill_type !== "Other Charges" &&
                     form.resident_id &&
                     getResidentGeyserCharge(geyserConfig, form.resident_id) > 0 && (
                       <p className="mt-1 text-xs font-medium text-amber-700">
@@ -2884,7 +3313,7 @@ function BillingContent() {
                     )}
                 </Field>
 
-                {form.bill_type !== "Security Deposit" && (
+                {form.bill_type !== "Security Deposit" && form.bill_type !== "Other Charges" && (
                   <Field label="Discount">
                     <input
                       type="number"
@@ -2950,15 +3379,31 @@ function BillingContent() {
                   </select>
                 </Field>
 
-                <Field label="Notes" wide>
+                <Field label={form.bill_type === "Other Charges" ? "Description of Charges *" : "Notes"} wide>
                   <textarea
+                    required={form.bill_type === "Other Charges"}
                     value={form.notes}
                     onChange={(event) =>
                       updateField("notes", event.target.value)
                     }
                     className={`${inputClass} min-h-24`}
-                    placeholder="Bill notes"
+                    placeholder={
+                      form.bill_type === "Other Charges"
+                        ? "Describe the additional charges clearly (e.g., Room Heater, Damage/Fine, Geyser Extra, Maintenance)..."
+                        : "Bill notes"
+                    }
                   />
+                  {!editingId && form.bill_type === "Other Charges" && (
+                    <label className="mt-2 inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={formReleaseImmediately}
+                        onChange={(e) => setFormReleaseImmediately(e.target.checked)}
+                        className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+                      />
+                      Release immediately to Resident Portal &amp; email resident (adds to existing monthly bill if already generated)
+                    </label>
+                  )}
                 </Field>
               </div>
 
@@ -3488,7 +3933,11 @@ function BillingContent() {
                               </span>
                               <span className="text-slate-300">•</span>
                               <span className="font-medium text-slate-600 whitespace-nowrap text-[11px]">
-                                {bill.bill_type === "Security Deposit" ? "Deposit" : monthLabel(bill.billing_month)}
+                                {bill.bill_type === "Security Deposit"
+                                  ? "Deposit"
+                                  : bill.bill_type === "Other Charges"
+                                  ? "Additional Bill"
+                                  : monthLabel(bill.billing_month)}
                               </span>
                             </div>
                           </div>
@@ -3501,6 +3950,10 @@ function BillingContent() {
                           </p>
                           {bill.bill_type === "Security Deposit" ? (
                             <p className="text-[11px] text-slate-400">Security Deposit</p>
+                          ) : bill.bill_type === "Other Charges" ? (
+                            <p className="text-[11px] font-medium text-amber-700">
+                              Additional Charges: {money(bill.other_amount)}
+                            </p>
                           ) : (Number(bill.electricity_amount) > 0 || Number(bill.ac_amount) > 0 || Number(bill.other_amount) > 0) ? (
                             <p
                               className="text-[11px] text-slate-500 truncate max-w-[170px]"
@@ -3513,6 +3966,14 @@ function BillingContent() {
                             </p>
                           ) : (
                             <p className="text-[11px] text-slate-400">Rent: {money(bill.rent_amount)}</p>
+                          )}
+                          {bill.notes && (Number(bill.other_amount) > 0 || bill.bill_type === "Other Charges") && (
+                            <p
+                              className="mt-0.5 text-[11px] text-slate-500 truncate max-w-[200px]"
+                              title={bill.notes}
+                            >
+                              {bill.notes}
+                            </p>
                           )}
                         </td>
 

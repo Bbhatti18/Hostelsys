@@ -13,6 +13,7 @@ export type BillEmailDetails = {
   totalAmount: number;
   paidAmount: number;
   balanceAmount: number;
+  notes?: string | null;
   portalUrl: string;
   hostelName: string;
 };
@@ -56,6 +57,7 @@ function chargeRow(label: string, value: number, negative = false) {
 export function buildBillApprovalEmail(details: BillEmailDetails) {
   const monthLabel = billingMonthLabel(details.billingMonth);
   const dueLabel = longDate(details.dueDate);
+  const chargeNotes = String(details.notes ?? "").trim();
   const subject = `${details.hostelName} bill for ${monthLabel} — due ${details.dueDate}`;
 
   const text = [
@@ -66,12 +68,13 @@ export function buildBillApprovalEmail(details: BillEmailDetails) {
     `Monthly rent: ${money(details.rentAmount)}`,
     details.electricityAmount ? `Electricity: ${money(details.electricityAmount)}` : "",
     details.acAmount ? `AC charges: ${money(details.acAmount)}` : "",
-    details.otherAmount ? `Other charges: ${money(details.otherAmount)}` : "",
+    details.otherAmount ? `Other / Additional charges: ${money(details.otherAmount)}` : "",
     details.discountAmount ? `Discount: - ${money(details.discountAmount)}` : "",
     `Total payable: ${money(details.totalAmount)}`,
     details.paidAmount ? `Already paid: ${money(details.paidAmount)}` : "",
     `Balance due: ${money(details.balanceAmount)}`,
     `Due date: ${dueLabel}`,
+    ...(chargeNotes ? ["", "Charge Description / Notes:", chargeNotes] : []),
     "",
     `Pay or download your receipt in the Resident Portal: ${details.portalUrl}`,
     "",
@@ -127,6 +130,15 @@ export function buildBillApprovalEmail(details: BillEmailDetails) {
             <p style="margin:0;font-size:13px;color:#3730a3;font-weight:700;text-transform:uppercase;letter-spacing:0.08em">Due date</p>
             <p style="margin:4px 0 0;font-size:15px;font-weight:700;color:#1e1b4b">${escapeHtml(dueLabel)}</p>
           </div>
+
+          ${
+            chargeNotes
+              ? `<div style="margin:0 0 24px;padding:14px 16px;background:#fffbeb;border:1px solid #fde68a;border-radius:12px">
+            <p style="margin:0;font-size:12px;color:#92400e;font-weight:700;text-transform:uppercase;letter-spacing:0.08em">Charge Description / Details</p>
+            <p style="margin:6px 0 0;font-size:14px;color:#451a03;white-space:pre-line;line-height:1.5">${escapeHtml(chargeNotes)}</p>
+          </div>`
+              : ""
+          }
 
           <a href="${escapeHtml(details.portalUrl)}"
              style="display:inline-block;padding:13px 22px;background:#4338ca;color:#ffffff;font-size:14px;font-weight:700;border-radius:12px;text-decoration:none">

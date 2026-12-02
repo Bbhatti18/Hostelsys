@@ -157,7 +157,7 @@ async function resolveAdmission(entityId: string) {
 
 async function resolveBill(entityId: string) {
   const { data: bill, error } = await supabaseAdmin.from("bills")
-    .select("id, resident_id, bill_number, billing_month, total_amount, rent_amount, electricity_amount, ac_amount, other_amount, discount_amount, paid_amount, due_date, balance_amount, bill_status, created_at")
+    .select("id, resident_id, bill_number, billing_month, total_amount, rent_amount, electricity_amount, ac_amount, other_amount, discount_amount, paid_amount, due_date, balance_amount, bill_status, notes, created_at")
     .eq("id", entityId).maybeSingle();
   if (error || !bill || ["cancelled", "archived"].includes(normalized(bill.bill_status))) throw new Error("event_unavailable");
   const resident = await loadResident(text(bill.resident_id));
@@ -177,6 +177,7 @@ async function resolveBill(entityId: string) {
     totalAmount: Number(bill.total_amount ?? 0),
     paidAmount: Number(bill.paid_amount ?? 0),
     balanceAmount: Number(bill.balance_amount ?? 0),
+    notes: text(bill.notes) || null,
     portalUrl: portalUrl("/payments"),
     hostelName,
   });
