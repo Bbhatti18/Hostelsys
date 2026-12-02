@@ -348,17 +348,26 @@ export async function POST(request: NextRequest) {
 
     const allGenerated = [...upgradedBills, ...created];
 
-    const notificationResults = await Promise.allSettled(
-      allGenerated.map((bill) =>
-        notifyResidentEvent("bill_generated", bill.id, { channels: ["email"] }),
-      ),
-    );
+    // Dispatch emails sequentially in small batches (size 2) to respect pooled SMTP limits
+    // and avoid triggering Gmail concurrent-connection rejections during bulk billing.
+    const notificationResults: PromiseSettledResult<
+      Awaited<ReturnType<typeof notifyResidentEvent>>
+    >[] = [];
+    const BATCH_SIZE = 2;
+    for (let i = 0; i < allGenerated.length; i += BATCH_SIZE) {
+      const batch = allGenerated.slice(i, i + BATCH_SIZE);
+      const batchResults = await Promise.allSettled(
+        batch.map((bill) =>
+          notifyResidentEvent("bill_generated", bill.id, { channels: ["email"] }),
+        ),
+      );
+      notificationResults.push(...batchResults);
+    }
 
-    const notificationFailures = notificationResults.filter(
-      (result) =>
-        result.status === "rejected" ||
-        (result.status === "fulfilled" && !result.value.delivered),
+    const emailedCount = notificationResults.filter(
+      (result) => result.status === "fulfilled" && result.value.delivered,
     ).length;
+    const notificationFailures = notificationResults.length - emailedCount;
 
     if (notificationFailures > 0) {
       console.warn("[billing] Some bill notifications were not delivered.", {
@@ -370,6 +379,7 @@ export async function POST(request: NextRequest) {
     console.info("[billing] Bulk bills generated.", {
       billingMonth,
       created: allGenerated.length,
+      emailedCount,
       skipped: skipped.length,
       by: staff.email,
     });
@@ -378,6 +388,8 @@ export async function POST(request: NextRequest) {
       billingMonth,
       created: allGenerated,
       createdCount: allGenerated.length,
+      emailedCount,
+      emailFailedCount: notificationFailures,
       skipped,
       activeAdmissionCount: admissions.length,
     });

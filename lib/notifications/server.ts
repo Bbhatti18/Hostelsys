@@ -2,7 +2,7 @@ import "server-only";
 
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { buildBillApprovalEmail } from "@/lib/email/billApprovalEmail";
-import { gmailSenderConfigured, sendGmailEmail } from "@/lib/email/gmailClient";
+import { gmailSenderConfigured } from "@/lib/email/gmailClient";
 import { sendTransactionalEmail } from "@/lib/email/resendClient";
 import { securityDepositAdmissionId } from "@/lib/paymentReceiptPurpose";
 import type { NotificationChannel, NotificationEventType, NotificationRequestOptions, NotificationRequestResult } from "@/lib/notifications/types";
@@ -393,7 +393,7 @@ async function sendEmail(event: EventMessage): Promise<ChannelDelivery> {
 
   const html = event.html || `<div style="font-family:Arial,sans-serif;white-space:pre-line">${escapeHtml(event.body)}</div>`;
 
-  if (resendConfigured) {
+  if (resendConfigured || gmailConfigured) {
     const dispatch = await sendTransactionalEmail({
       to: event.email,
       subject: event.subject,
@@ -403,45 +403,15 @@ async function sendEmail(event: EventMessage): Promise<ChannelDelivery> {
 
     console.info("[notifications:diagnostic] Email delivery.", {
       configured: true,
-      provider: "resend",
+      provider: dispatch.providerMessageId?.includes("@gmail.com") ? "gmail" : "resend",
       status: dispatch.status,
       errorMessage: dispatch.error,
     });
 
-    if (dispatch.status === "sent" || !gmailConfigured) {
-      return {
-        status: dispatch.status,
-        providerMessageId: dispatch.providerMessageId,
-      };
-    }
-  }
-
-  if (gmailConfigured) {
-    try {
-      const result = await sendGmailEmail({
-        to: event.email,
-        subject: event.subject,
-        text: event.body,
-        html,
-      });
-
-      console.info("[notifications:diagnostic] Email delivery.", {
-        configured: true,
-        provider: "gmail",
-        status: "sent",
-        errorMessage: null,
-      });
-
-      return { status: "sent", providerMessageId: result.messageId };
-    } catch (error) {
-      console.warn("[notifications:diagnostic] Email delivery.", {
-        configured: true,
-        provider: "gmail",
-        status: "failed",
-        errorMessage: safeErrorMessage(error),
-      });
-      return { status: "failed", providerMessageId: null };
-    }
+    return {
+      status: dispatch.status,
+      providerMessageId: dispatch.providerMessageId,
+    };
   }
 
   console.info("[notifications:diagnostic] Email delivery.", {

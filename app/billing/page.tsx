@@ -34,6 +34,7 @@ import {
   approveBills,
   deleteUnapprovedBills,
   generateBillsForMonth,
+  resendUnsentBillEmails,
   sendAdditionalCharges,
   type ApprovalResult,
   type BulkGenerateResult,
@@ -328,6 +329,7 @@ function BillingContent() {
   const [bulkTargetMonth, setBulkTargetMonth] = useState(billingMonthOf());
   const [approvingIds, setApprovingIds] = useState<string[]>([]);
   const [deletingBillIds, setDeletingBillIds] = useState<string[]>([]);
+  const [resendingEmails, setResendingEmails] = useState(false);
   const [selectedForApproval, setSelectedForApproval] = useState<string[]>([]);
   const [billEmailStatus, setBillEmailStatus] = useState<Record<string, string>>({});
   const [sendingEmailBillId, setSendingEmailBillId] = useState<string | null>(null);
@@ -973,12 +975,65 @@ function BillingContent() {
       `${result.activeAdmissionCount} active admission${result.activeAdmissionCount === 1 ? "" : "s"} reviewed`,
     ];
     if (result.createdCount > 0) parts.push("due dates follow each admission cycle");
+    if (typeof result.emailedCount === "number" && result.createdCount > 0) {
+      parts.push(`${result.emailedCount} emailed`);
+    }
+    if (typeof result.emailFailedCount === "number" && result.emailFailedCount > 0) {
+      parts.push(`${result.emailFailedCount} email(s) failed`);
+    }
     if (result.skipped.length > 0) {
       parts.push(
         `${result.skipped.length} skipped (${result.skipped[0].reason})`,
       );
     }
     return parts.join(" · ");
+  }
+
+  const unsentReleasedBillIds = useMemo(() => {
+    return filteredBills
+      .filter(
+        (bill) =>
+          !isUnapprovedBill(bill.bill_status) &&
+          normalizedStatus(bill.bill_status) !== "cancelled" &&
+          bill.bill_type !== "Security Deposit" &&
+          !bill.additional_receipt_id &&
+          !text(bill.bill_number).startsWith("ADD-") &&
+          billEmailStatus[bill.id] !== "sent",
+      )
+      .map((bill) => bill.id);
+  }, [filteredBills, billEmailStatus]);
+
+  async function handleResendUnsentEmails() {
+    if (resendingEmails || unsentReleasedBillIds.length === 0) return;
+    setResendingEmails(true);
+    setError("");
+    setMessage("");
+    try {
+      const res = await resendUnsentBillEmails({
+        billIds: unsentReleasedBillIds,
+      });
+      pushToast(
+        res.sentCount > 0 ? "success" : "error",
+        res.sentCount > 0
+          ? `${res.sentCount} bill email${res.sentCount === 1 ? "" : "s"} sent`
+          : "No bill emails could be sent",
+        [
+          res.failedCount > 0 ? `${res.failedCount} failed` : "",
+          res.skippedCount > 0 ? `${res.skippedCount} skipped (no email)` : "",
+          res.firstError ? res.firstError : "",
+        ]
+          .filter(Boolean)
+          .join(" · ") || undefined,
+      );
+      await loadBillEmailStatuses();
+    } catch (err) {
+      const detail =
+        err instanceof Error ? err.message : "Failed to resend bill emails.";
+      setError(detail);
+      pushToast("error", "Email resend failed", detail);
+    } finally {
+      setResendingEmails(false);
+    }
   }
 
   function handleGenerateAll() {
@@ -3820,13 +3875,33 @@ function BillingContent() {
               ))}
             </select>
 
-            <button
-              type="button"
-              onClick={() => void refresh()}
-              className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold"
-            >
-              Refresh
-            </button>
+            <div className="flex flex-wrap gap-2">
+              {unsentReleasedBillIds.length > 0 && typeFilter !== "Security Deposit" && (
+                <button
+                  type="button"
+                  disabled={resendingEmails}
+                  onClick={() => void handleResendUnsentEmails()}
+                  className="inline-flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-800 transition hover:bg-amber-100 disabled:opacity-50"
+                  title="Send emails for released bills whose email is still unsent or failed"
+                >
+                  {resendingEmails ? (
+                    <>
+                      <Spinner />
+                      Sending...
+                    </>
+                  ) : (
+                    <>Resend Unsent Emails ({unsentReleasedBillIds.length})</>
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void refresh()}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold"
+              >
+                Refresh
+              </button>
+            </div>
           </div>
 
           <div className="overflow-x-auto">

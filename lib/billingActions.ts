@@ -9,6 +9,8 @@ export type BulkGenerateSkip = {
 export type BulkGenerateResult = {
   billingMonth: string;
   createdCount: number;
+  emailedCount?: number;
+  emailFailedCount?: number;
   skipped: BulkGenerateSkip[];
   activeAdmissionCount: number;
 };
@@ -133,5 +135,21 @@ export function sendAdditionalCharges(payload: {
     "/api/billing/additional-charges",
     payload,
   );
+}
+
+export type ResendEmailsResult = {
+  attempted: number;
+  sentCount: number;
+  failedCount: number;
+  skippedCount: number;
+  configurationRequired?: boolean;
+  firstError?: string | null;
+};
+
+export function resendUnsentBillEmails(payload: {
+  billIds?: string[];
+  billingMonth?: string;
+}) {
+  return postJson<ResendEmailsResult>("/api/billing/resend-emails", payload);
 }
 

@@ -58,16 +58,45 @@ export async function sendTransactionalEmail(
   }
 
   const apiKey = text(process.env.RESEND_API_KEY);
+  const fromAddress = text(process.env.NOTIFICATION_EMAIL_FROM).toLowerCase();
   const from = emailFromAddress();
-  const resendConfigured = Boolean(apiKey && from);
+  const isResendSandbox = !fromAddress || fromAddress.endsWith("@resend.dev");
   const gmailConfigured = gmailSenderConfigured();
+  const resendConfigured = Boolean(apiKey && from) && !(isResendSandbox && gmailConfigured);
 
   if (!resendConfigured && !gmailConfigured) {
     return {
       status: "configuration_required",
       providerMessageId: null,
-      error: "resend_configuration_missing",
+      error: "email_configuration_missing",
     };
+  }
+
+  if (isResendSandbox && gmailConfigured) {
+    try {
+      const gmailResult = await sendGmailEmail({
+        to: recipient,
+        subject: request.subject,
+        text: request.text,
+        html: request.html,
+      });
+      return {
+        status: "sent",
+        providerMessageId: gmailResult.messageId,
+        error: null,
+      };
+    } catch (gmailCaught) {
+      const gmailMessage =
+        gmailCaught instanceof Error && gmailCaught.message.trim()
+          ? gmailCaught.message
+          : "gmail_send_failed";
+      console.warn("[email] Gmail SMTP send failed.", { to: recipient, message: gmailMessage });
+      return {
+        status: "failed",
+        providerMessageId: null,
+        error: `Gmail SMTP: ${gmailMessage}`,
+      };
+    }
   }
 
   let resendError: string | null = null;
@@ -129,7 +158,7 @@ export async function sendTransactionalEmail(
       return {
         status: "failed",
         providerMessageId: null,
-        error: resendError || gmailMessage,
+        error: resendError ? `${gmailMessage} (Resend: ${resendError})` : gmailMessage,
       };
     }
   }
