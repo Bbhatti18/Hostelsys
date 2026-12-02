@@ -14,7 +14,11 @@ import {
 } from "react";
 import { billPaymentObligation, receiptPurposeError, combinedPaymentPreview } from "@/lib/paymentObligations";
 import { paymentBillAmounts } from "@/lib/paymentAllocations";
-import { buildResidentFinancialSummary } from "@/lib/residentFinancialSummary";
+import {
+  buildResidentFinancialSummary,
+  calculateBillFineSummary,
+  type FineWaiverSummary,
+} from "@/lib/residentFinancialSummary";
 import { supabase } from "@/lib/supabase";
 import {
   resolveAuthenticatedResident,
@@ -153,6 +157,7 @@ export default function ResidentPaymentsPage() {
   const [bills, setBills] = useState<Bill[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [receipts, setReceipts] = useState<Receipt[]>([]);
+  const [fineWaivers, setFineWaivers] = useState<FineWaiverSummary[]>([]);
   const [selectedBillId, setSelectedBillId] = useState("");
   const [amount, setAmount] = useState("");
   const [withAdditional, setWithAdditional] = useState(false);
@@ -225,6 +230,7 @@ export default function ResidentPaymentsPage() {
     setBills(calculatedBills);
     setPayments(paymentRows);
     setReceipts(portalResult.data.receipts as Receipt[]);
+    setFineWaivers(portalResult.data.fineWaivers ?? []);
     setSelectedBillId("");
     setAmount("");
     setLoading(false);
@@ -251,7 +257,7 @@ export default function ResidentPaymentsPage() {
     [bills, selectedBillId],
   );
 
-  const financial = useMemo(() => buildResidentFinancialSummary({ admission, room: null, bed: null, bills, payments }), [admission, bills, payments]);
+  const financial = useMemo(() => buildResidentFinancialSummary({ admission, room: null, bed: null, bills, payments, fineWaivers }), [admission, bills, fineWaivers, payments]);
   const selectedObligation = selectedBill ? billPaymentObligation(selectedBill, payments) : null;
   const combined = combinedPaymentPreview(financial);
   const canonicalAmount = (selectedObligation?.amount ?? 0) + (isCombined && selectedCombinedDeposit ? billPaymentObligation(selectedCombinedDeposit,payments).amount : 0);
@@ -723,9 +729,34 @@ export default function ResidentPaymentsPage() {
         <details className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm"><summary className="cursor-pointer font-semibold text-slate-900">Previous Payment Receipts</summary><HistoricalEvidence /></details>
         <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
           <h2 className="mb-4 text-lg font-bold text-slate-900">Your Payment Summary</h2>
-          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">{[['Rent Due',money(financial.monthlyRentDue)],['Security Deposit Due',money(depositOutstanding)],['Total Payable',money(combined.total)],['Pending Verification',money(pendingAmount)]].map(([label,value])=><div key={label}><p className="text-xs text-slate-500">{label}</p><p className="mt-1 text-xl font-bold text-slate-900">{value}</p></div>)}</div>
-          <div className="mt-4 flex flex-wrap gap-x-6 gap-y-2 border-t pt-3 text-sm text-slate-500"><span>Verified Payments: {money(summary.verifiedPayments)}</span><span>All charges outstanding: {money(summary.outstanding)}</span></div>
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">{[['Rent Due',money(financial.monthlyRentDue)],['Security Deposit Due',money(depositOutstanding)],['Late Fines Implemented',money(financial.fineDue)],['Total Payable (Incl. Fines)',money(financial.totalPayableWithFines)],['Pending Verification',money(pendingAmount)]].map(([label,value])=><div key={label}><p className="text-xs text-slate-500">{label}</p><p className={`mt-1 text-xl font-bold ${label === 'Late Fines Implemented' && financial.fineDue > 0 ? 'text-red-700' : 'text-slate-900'}`}>{value}</p></div>)}</div>
+          <div className="mt-4 flex flex-wrap gap-x-6 gap-y-2 border-t pt-3 text-sm text-slate-500"><span>Verified Payments: {money(summary.verifiedPayments)}</span><span>All charges outstanding: {money(summary.outstanding)}</span>{financial.fineDue > 0 && <span className="font-semibold text-red-700">Outstanding incl. fines: {money(financial.totalOutstandingWithFines)}</span>}</div>
         </section>
+
+        {financial.fineDue > 0 && (
+          <section className="rounded-2xl border border-red-200 bg-red-50 p-4 text-red-900 shadow-sm">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="font-bold text-sm sm:text-base">
+                  ⚠️ Late Fines Implemented: {money(financial.fineDue)}
+                </p>
+                <p className="mt-1 text-xs text-red-700">
+                  Daily overdue fine (Rs. 300/day after due date) applies to unpaid overdue rent bills:{" "}
+                  {financial.fineItems
+                    .filter((f) => f.amount > 0)
+                    .map((f) => `${f.billNumber} (${f.overdueDays} days: ${money(f.amount)})`)
+                    .join(", ")}
+                </p>
+              </div>
+              <Link
+                href="/resident-portal/bills"
+                className="shrink-0 rounded-xl bg-red-600 px-4 py-2 text-center text-xs font-bold text-white shadow-xs transition hover:bg-red-700"
+              >
+                View Fines / Request Waiver
+              </Link>
+            </div>
+          </section>
+        )}
 
         {pendingAmount > 0 && (
           <section className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-amber-900 shadow-sm">
@@ -789,23 +820,57 @@ export default function ResidentPaymentsPage() {
 
         <HistoryTable
           title="My Bills"
-          headers={["Bill No.", "Month", "Due Date", "Rent", "Electricity", "AC", "Other", "Discount", "Total", "Verified Paid", "Outstanding", "Status"]}
+          headers={["Bill No.", "Month", "Due Date", "Rent", "Electricity", "AC", "Other", "Discount", "Late Fine", "Total", "Verified Paid", "Outstanding", "Status"]}
           loading={loading}
           empty="No bills found."
-          rows={bills.map((bill) => [
-            bill.bill_number,
-            isSecurityDepositBill(bill) ? "Security Deposit" : monthLabel(bill.billing_month),
-            bill.due_date || "—",
-            money(bill.rent_amount),
-            money(bill.electricity_amount),
-            money(bill.ac_amount),
-            money(bill.other_amount),
-            money(bill.discount_amount),
-            money(bill.total_amount),
-            money(bill.paid),
-            money(bill.outstanding),
-            <Status key="status" value={bill.displayStatus} />,
-          ])}
+          rows={bills.map((bill) => {
+            const fine = calculateBillFineSummary(bill, bill.outstanding, fineWaivers);
+            const totalWithFine = roundMoney(bill.total_amount + fine.payableFine);
+            const outstandingWithFine = roundMoney(bill.outstanding + fine.payableFine);
+            return [
+              bill.bill_number,
+              isSecurityDepositBill(bill) ? "Security Deposit" : monthLabel(bill.billing_month),
+              bill.due_date || "—",
+              money(bill.rent_amount),
+              money(bill.electricity_amount),
+              money(bill.ac_amount),
+              money(bill.other_amount),
+              money(bill.discount_amount),
+              fine.accruedFine > 0 ? (
+                fine.payableFine === 0 ? (
+                  <span key={`fine-${bill.id}`} className="font-semibold text-emerald-700">
+                    Waived
+                  </span>
+                ) : (
+                  <span key={`fine-${bill.id}`} className="font-bold text-red-700">
+                    {money(fine.payableFine)} ({fine.overdueDays}d)
+                  </span>
+                )
+              ) : (
+                "—"
+              ),
+              <div key={`tot-${bill.id}`}>
+                <span className="font-semibold">{money(totalWithFine)}</span>
+                {fine.payableFine > 0 && (
+                  <p className="text-[10px] text-slate-500">
+                    Bill {money(bill.total_amount)} + Fine {money(fine.payableFine)}
+                  </p>
+                )}
+              </div>,
+              money(bill.paid),
+              <div key={`out-${bill.id}`}>
+                <span className={outstandingWithFine > 0 ? "font-bold text-red-700" : "font-semibold text-emerald-700"}>
+                  {money(outstandingWithFine)}
+                </span>
+                {fine.payableFine > 0 && (
+                  <p className="text-[10px] text-slate-500">
+                    Bill {money(bill.outstanding)} + Fine {money(fine.payableFine)}
+                  </p>
+                )}
+              </div>,
+              <Status key="status" value={bill.displayStatus} />,
+            ];
+          })}
         />
 
         <HistoryTable title="Payment History (all admissions)" headers={["Payment", "Type / Purpose", "Date", "Amount", "Method", "Reference", "Status", "Verification", "Notes"]} loading={loading} empty="No payment history found." rows={paymentHistoryRows} />

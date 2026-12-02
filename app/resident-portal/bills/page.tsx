@@ -13,7 +13,7 @@ import {
   roundMoney,
   type BillLifecycleStatus,
 } from "@/lib/financials";
-import { calculateLateFee } from "@/lib/lateFee";
+import { calculateBillFineSummary } from "@/lib/residentFinancialSummary";
 import type { FineWaiverRequest, FineWaiverStatus } from "@/lib/fineWaivers";
 
 type BillStatus = BillLifecycleStatus;
@@ -33,6 +33,7 @@ type Bill = {
   paid_amount: number;
   pending_amount?: number;
   balance_amount: number;
+  bill_type?: string;
   bill_status: BillStatus;
   notes: string | null;
   remaining_payment_date?: string | null;
@@ -139,7 +140,7 @@ export default function ResidentBillsPage() {
     }
 
     // Fetch fine waiver requests for this resident
-    let residentWaivers: FineWaiverRequest[] = [];
+    let residentWaivers: FineWaiverRequest[] = portalResult.data.fineWaivers ?? [];
     try {
       const {
         data: { session },
@@ -152,7 +153,7 @@ export default function ResidentBillsPage() {
         });
         if (waiverRes.ok) {
           const wData = await waiverRes.json();
-          residentWaivers = wData.requests || [];
+          residentWaivers = wData.requests || residentWaivers;
         }
       }
     } catch {
@@ -254,24 +255,9 @@ export default function ResidentBillsPage() {
         computedStatus = deriveBillStatus(total, paid, bill.due_date, bill.bill_status);
       }
 
-      // Calculate Rs. 300/day late fee if due date has passed and bill has balance
-      let accruedFine = 0;
-      let overdueDays = 0;
-      if (balance > 0 && bill.due_date) {
-        accruedFine = calculateLateFee(bill.due_date);
-        overdueDays = Math.round(accruedFine / 300);
-      }
-
-      // Match waiver request
+      // Calculate Rs. 300/day late fee if due date has passed and non-deposit bill has balance
+      const fine = calculateBillFineSummary(bill, balance, residentWaivers);
       const matchingWaiver = residentWaivers.find((w) => w.bill_id === bill.id);
-      let payableFine = accruedFine;
-      if (matchingWaiver) {
-        if (matchingWaiver.status === "Approved") {
-          payableFine = 0;
-        } else if (matchingWaiver.status === "Partially Approved") {
-          payableFine = Math.max(0, accruedFine - Number(matchingWaiver.waived_amount || 0));
-        }
-      }
 
       return {
         ...bill,
@@ -283,9 +269,9 @@ export default function ResidentBillsPage() {
         remaining_payment_amount: followup?.remaining_payment_amount ?? null,
         remaining_payment_note: followup?.remaining_payment_note ?? null,
         remaining_payment_status: followup?.remaining_payment_status ?? null,
-        accrued_fine: accruedFine,
-        payable_fine: payableFine,
-        overdue_days: overdueDays,
+        accrued_fine: fine.accruedFine,
+        payable_fine: fine.payableFine,
+        overdue_days: fine.overdueDays,
         waiver_request: matchingWaiver,
       } as Bill;
     });
@@ -383,6 +369,21 @@ export default function ResidentBillsPage() {
       setSubmittingWaiver(false);
     }
   }
+
+  const billTotals = useMemo(() => {
+    const activeBills = bills.filter((b) => normalized(b.bill_status) !== "cancelled");
+    const billsBalance = roundMoney(
+      activeBills.reduce((sum, b) => sum + Number(b.balance_amount || 0), 0),
+    );
+    const finesPayable = roundMoney(
+      activeBills.reduce((sum, b) => sum + Number(b.payable_fine || 0), 0),
+    );
+    return {
+      billsBalance,
+      finesPayable,
+      totalPayableWithFines: roundMoney(billsBalance + finesPayable),
+    };
+  }, [bills]);
 
   const filteredBills = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -506,8 +507,58 @@ export default function ResidentBillsPage() {
         )}
 
         {error && (
-          <section className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
+          <section className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700 print:hidden">
             {error}
+          </section>
+        )}
+
+        {/* Bills & Fines Summary Strip */}
+        {!loading && (
+          <section className="grid gap-3 sm:grid-cols-3 print:hidden">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Bills Outstanding
+              </p>
+              <p className="mt-1 text-2xl font-black text-slate-900">
+                {money(billTotals.billsBalance)}
+              </p>
+            </div>
+            <div
+              className={`rounded-2xl border p-4 shadow-xs ${
+                billTotals.finesPayable > 0
+                  ? "border-red-200 bg-red-50"
+                  : "border-slate-200 bg-white"
+              }`}
+            >
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Late Fines Implemented
+              </p>
+              <p
+                className={`mt-1 text-2xl font-black ${
+                  billTotals.finesPayable > 0 ? "text-red-700" : "text-slate-900"
+                }`}
+              >
+                {money(billTotals.finesPayable)}
+              </p>
+            </div>
+            <div
+              className={`rounded-2xl border p-4 shadow-xs ${
+                billTotals.totalPayableWithFines > 0
+                  ? "border-indigo-200 bg-indigo-50/70"
+                  : "border-emerald-200 bg-emerald-50"
+              }`}
+            >
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Total Payable (Incl. Fines)
+              </p>
+              <p
+                className={`mt-1 text-2xl font-black ${
+                  billTotals.totalPayableWithFines > 0 ? "text-indigo-900" : "text-emerald-700"
+                }`}
+              >
+                {money(billTotals.totalPayableWithFines)}
+              </p>
+            </div>
           </section>
         )}
 
@@ -635,21 +686,25 @@ export default function ResidentBillsPage() {
 
                     <div className="grid grid-cols-3 gap-2 rounded-2xl bg-slate-50 p-3 text-xs">
                       <div>
-                        <p className="text-slate-500">Bill Amount</p>
-                        <p className="mt-1 font-bold text-slate-900">{money(bill.total_amount)}</p>
+                        <p className="text-slate-500">{bill.payable_fine > 0 ? "Total (Incl. Fine)" : "Bill Amount"}</p>
+                        <p className="mt-1 font-bold text-slate-900">
+                          {money(Number(bill.total_amount || 0) + Number(bill.payable_fine || 0))}
+                        </p>
                       </div>
                       <div>
                         <p className="text-slate-500">Paid</p>
                         <p className="mt-1 font-bold text-emerald-700">{money(bill.paid_amount)}</p>
                       </div>
                       <div>
-                        <p className="text-slate-500">Balance</p>
+                        <p className="text-slate-500">{bill.payable_fine > 0 ? "Outstanding (Incl. Fine)" : "Balance"}</p>
                         <p
                           className={`mt-1 font-bold ${
-                            Number(bill.balance_amount) <= 0 ? "text-emerald-700" : "text-red-700"
+                            Number(bill.balance_amount) <= 0 && Number(bill.payable_fine || 0) <= 0
+                              ? "text-emerald-700"
+                              : "text-red-700"
                           }`}
                         >
-                          {money(bill.balance_amount)}
+                          {money(Number(bill.balance_amount || 0) + Number(bill.payable_fine || 0))}
                         </p>
                       </div>
                     </div>
@@ -701,6 +756,7 @@ export default function ResidentBillsPage() {
                       "AC",
                       "Other",
                       "Discount",
+                      "Late Fine",
                       "Total",
                       "Paid",
                       "Outstanding",
@@ -719,62 +775,90 @@ export default function ResidentBillsPage() {
                 <tbody className="divide-y divide-slate-100">
                   {loading ? (
                     <tr>
-                      <td colSpan={13} className="px-5 py-12 text-center text-sm text-slate-500">
+                      <td colSpan={14} className="px-5 py-12 text-center text-sm text-slate-500">
                         Loading your bills...
                       </td>
                     </tr>
                   ) : filteredBills.length === 0 ? (
                     <tr>
-                      <td colSpan={13} className="px-5 py-12 text-center text-sm text-slate-500">
+                      <td colSpan={14} className="px-5 py-12 text-center text-sm text-slate-500">
                         No bills found.
                       </td>
                     </tr>
                   ) : (
-                    filteredBills.map((bill) => (
+                    filteredBills.map((bill) => {
+                      const totalWithFine = roundMoney(
+                        Number(bill.total_amount || 0) + Number(bill.payable_fine || 0),
+                      );
+                      const outstandingWithFine = roundMoney(
+                        Number(bill.balance_amount || 0) + Number(bill.payable_fine || 0),
+                      );
+                      return (
                       <tr key={bill.id} className="hover:bg-slate-50/70 transition">
                         <td className="px-4 py-4 text-sm font-semibold">{bill.bill_number}</td>
                         <td className="px-4 py-4 text-sm">{monthLabel(bill.billing_month)}</td>
                         <td className="px-4 py-4 text-sm">
-                          <div>
-                            <span className="font-medium text-slate-800">{bill.due_date}</span>
-                            {/* Fine & Waiver Badge */}
-                            {bill.accrued_fine > 0 && Number(bill.balance_amount) > 0 && (
-                              <div className="mt-1 flex flex-col gap-0.5">
-                                <span className="text-[11px] font-bold text-red-600">
-                                  Fine: {money(bill.payable_fine)}
-                                </span>
-                                <span className="text-[10px] text-slate-400">
-                                  {bill.overdue_days} days @ Rs. 300
-                                </span>
-                                {bill.waiver_request && (
-                                  <span
-                                    className={`inline-flex rounded-full border px-1.5 py-0.2 text-[9px] font-bold ${waiverBadgeClass(
-                                      bill.waiver_request.status
-                                    )}`}
-                                  >
-                                    {bill.waiver_request.status === "Approved"
-                                      ? "✓ Waived"
-                                      : bill.waiver_request.status === "Partially Approved"
-                                      ? `Partially Waived (${money(bill.waiver_request.waived_amount)})`
-                                      : bill.waiver_request.status}
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                          </div>
+                          <span className="font-medium text-slate-800">{bill.due_date}</span>
                         </td>
                         <td className="px-4 py-4 text-sm">{money(bill.rent_amount)}</td>
                         <td className="px-4 py-4 text-sm">{money(bill.electricity_amount)}</td>
                         <td className="px-4 py-4 text-sm">{money(bill.ac_amount)}</td>
                         <td className="px-4 py-4 text-sm">{money(bill.other_amount)}</td>
                         <td className="px-4 py-4 text-sm">{money(bill.discount_amount)}</td>
-                        <td className="px-4 py-4 text-sm font-semibold">{money(bill.total_amount)}</td>
+                        <td className="px-4 py-4 text-sm">
+                          {bill.accrued_fine > 0 && Number(bill.balance_amount) > 0 ? (
+                            <div className="flex flex-col gap-0.5">
+                              <span
+                                className={`font-bold ${
+                                  bill.payable_fine > 0 ? "text-red-600" : "text-emerald-700"
+                                }`}
+                              >
+                                {money(bill.payable_fine)}
+                              </span>
+                              <span className="text-[10px] text-slate-400">
+                                {bill.overdue_days}d @ Rs. 300
+                              </span>
+                              {bill.waiver_request && (
+                                <span
+                                  className={`inline-flex w-fit rounded-full border px-1.5 py-0.5 text-[9px] font-bold ${waiverBadgeClass(
+                                    bill.waiver_request.status
+                                  )}`}
+                                >
+                                  {bill.waiver_request.status === "Approved"
+                                    ? "✓ Waived"
+                                    : bill.waiver_request.status === "Partially Approved"
+                                    ? `Waived ${money(bill.waiver_request.waived_amount)}`
+                                    : bill.waiver_request.status}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-4 text-sm font-semibold">
+                          <div>
+                            <span>{money(totalWithFine)}</span>
+                            {bill.payable_fine > 0 && (
+                              <p className="text-[10px] font-normal text-slate-500">
+                                Bill {money(bill.total_amount)} + Fine {money(bill.payable_fine)}
+                              </p>
+                            )}
+                          </div>
+                        </td>
                         <td className="px-4 py-4 text-sm text-emerald-700">{money(bill.paid_amount)}</td>
                         <td className="px-4 py-4 text-sm font-semibold">
                           {Number(bill.balance_amount) <= 0 && Number(bill.total_amount) > 0 ? (
                             <span className="text-emerald-700">✓ Settled</span>
                           ) : (
-                            <span className="text-red-700">{money(bill.balance_amount)}</span>
+                            <div>
+                              <span className="text-red-700">{money(outstandingWithFine)}</span>
+                              {bill.payable_fine > 0 && (
+                                <p className="text-[10px] font-normal text-slate-500">
+                                  Bill {money(bill.balance_amount)} + Fine {money(bill.payable_fine)}
+                                </p>
+                              )}
+                            </div>
                           )}
                         </td>
                         <td className="px-4 py-4">
@@ -821,7 +905,8 @@ export default function ResidentBillsPage() {
                           </div>
                         </td>
                       </tr>
-                    ))
+                    );
+                  })
                   )}
                 </tbody>
               </table>
@@ -947,13 +1032,22 @@ export default function ResidentBillsPage() {
                   {monthLabel(selectedBill.billing_month)} · Due {selectedBill.due_date}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setSelectedBill(null)}
-                className="rounded-lg border px-3 py-2 text-sm print:hidden"
-              >
-                Close
-              </button>
+              <div className="flex items-center gap-2 print:hidden">
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-700 hover:bg-emerald-100"
+                >
+                  Print Voucher
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedBill(null)}
+                  className="rounded-lg border px-3 py-2 text-sm"
+                >
+                  Close
+                </button>
+              </div>
             </div>
             <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {[
@@ -962,16 +1056,71 @@ export default function ResidentBillsPage() {
                 ["AC Charges", selectedBill.ac_amount],
                 ["Other Charges", selectedBill.other_amount],
                 ["Discount", -selectedBill.discount_amount],
-                ["Total", selectedBill.total_amount],
+                ...(selectedBill.accrued_fine > 0
+                  ? [
+                      [
+                        `Late Fine (${selectedBill.overdue_days}d @ Rs. 300)`,
+                        selectedBill.payable_fine,
+                      ],
+                    ]
+                  : [["Late Fine", 0]]),
+                [
+                  selectedBill.payable_fine > 0 ? "Total (Incl. Fine)" : "Total",
+                  roundMoney(
+                    Number(selectedBill.total_amount || 0) +
+                      Number(selectedBill.payable_fine || 0),
+                  ),
+                ],
                 ["Verified Paid", selectedBill.paid_amount],
-                ["Outstanding", selectedBill.balance_amount],
-              ].map(([label, value]) => (
-                <article key={String(label)} className="rounded-2xl bg-slate-50 p-4">
-                  <p className="text-xs font-semibold uppercase text-slate-500">{label}</p>
-                  <p className="mt-2 font-bold">{money(value)}</p>
-                </article>
-              ))}
+                [
+                  selectedBill.payable_fine > 0
+                    ? "Outstanding (Incl. Fine)"
+                    : "Outstanding",
+                  roundMoney(
+                    Number(selectedBill.balance_amount || 0) +
+                      Number(selectedBill.payable_fine || 0),
+                  ),
+                ],
+              ].map(([label, value]) => {
+                const isFineOrOutstanding =
+                  String(label).startsWith("Late Fine") ||
+                  String(label).startsWith("Outstanding");
+                const numericVal = Number(value || 0);
+                return (
+                  <article
+                    key={String(label)}
+                    className={`rounded-2xl p-4 ${
+                      isFineOrOutstanding && numericVal > 0
+                        ? "border border-red-200 bg-red-50/70"
+                        : "bg-slate-50"
+                    }`}
+                  >
+                    <p className="text-xs font-semibold uppercase text-slate-500">{label}</p>
+                    <p
+                      className={`mt-2 font-bold ${
+                        isFineOrOutstanding && numericVal > 0 ? "text-red-700" : ""
+                      }`}
+                    >
+                      {money(value)}
+                    </p>
+                  </article>
+                );
+              })}
             </div>
+            {selectedBill.accrued_fine > 0 && Number(selectedBill.balance_amount) > 0 && (
+              <div className="mt-4 rounded-2xl border border-red-200 bg-red-50/70 p-4 text-sm text-red-900">
+                <p className="font-bold">
+                  Late Fine Breakdown: {selectedBill.overdue_days} overdue day
+                  {selectedBill.overdue_days === 1 ? "" : "s"} × Rs. 300/day ={" "}
+                  {money(selectedBill.accrued_fine)}
+                  {selectedBill.waiver_request?.status === "Approved"
+                    ? " (100% Waived)"
+                    : selectedBill.waiver_request?.status === "Partially Approved"
+                    ? ` − Waived ${money(selectedBill.waiver_request.waived_amount)} = Payable ${money(selectedBill.payable_fine)}`
+                    : ""}
+                </p>
+              </div>
+            )}
             <p className="mt-5 text-sm font-semibold">Status: {selectedBill.bill_status}</p>
             {selectedBill.notes && <p className="mt-3 text-sm text-slate-600">{selectedBill.notes}</p>}
           </section>

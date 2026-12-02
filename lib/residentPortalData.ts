@@ -1,5 +1,6 @@
 import { supabase } from "@/lib/supabase";
 import type { AuthenticatedResident } from "@/lib/residentPortalAuth";
+import type { FineWaiverRequest } from "@/lib/fineWaivers";
 
 export type ResidentPortalRow = Record<string, unknown>;
 
@@ -12,6 +13,7 @@ export type ResidentPortalData = {
   bills: ResidentPortalRow[];
   payments: ResidentPortalRow[];
   receipts: ResidentPortalRow[];
+  fineWaivers?: FineWaiverRequest[];
 };
 
 type ResidentPortalResponse =

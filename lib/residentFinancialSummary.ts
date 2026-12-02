@@ -1,7 +1,38 @@
 import { deriveBillStatus, roundMoney, type BillLifecycleStatus } from "./financialMath";
 import { paymentBillAmounts } from "./paymentAllocations";
+import { calculateLateFee, LATE_FEE_DAILY_RATE } from "./lateFee";
 
 export type FinancialRow = Record<string, unknown>;
+
+export type FineWaiverSummary = {
+  id?: string;
+  bill_id: string;
+  status: string;
+  waived_amount?: number | null;
+};
+
+export type BillFineSummary = {
+  accruedFine: number;
+  waivedAmount: number;
+  payableFine: number;
+  overdueDays: number;
+  waiverStatus: string | null;
+};
+
+export type FineLineItem = {
+  id: string;
+  billId: string;
+  billNumber: string;
+  title: string;
+  overdueDays: number;
+  accruedAmount: number;
+  waivedAmount: number;
+  amount: number;
+  dueDate: string | null;
+  status: "Charged" | "Partially Waived" | "Waived";
+  waiverStatus: string | null;
+  month: string;
+};
 
 export type FinancialLineItem = {
   id: string;
@@ -23,6 +54,10 @@ export type ResidentFinancialSummary = {
   depositStatus: string;
   utilityItems: FinancialLineItem[];
   otherItems: FinancialLineItem[];
+  fineItems: FineLineItem[];
+  fineCharges: number;
+  fineWaived: number;
+  fineDue: number;
   rentCharges: number;
   rentPaid: number;
   utilityCharges: number;
@@ -32,6 +67,8 @@ export type ResidentFinancialSummary = {
   verifiedPayments: number;
   appliedPayments: number;
   totalOutstanding: number;
+  totalPayableWithFines: number;
+  totalOutstandingWithFines: number;
   paymentDeadline: string | null;
   accountStatus: "Paid" | "Pending" | "Overdue";
 };
@@ -79,17 +116,90 @@ function isSecurityDepositBillRow(row: FinancialRow) {
   );
 }
 
+export function calculateBillFineSummary(
+  bill: {
+    id?: unknown;
+    bill_type?: unknown;
+    bill_status?: unknown;
+    due_date?: unknown;
+  },
+  balance: number,
+  fineWaivers: FineWaiverSummary[] = [],
+): BillFineSummary {
+  const billId = String(bill.id ?? "");
+  const billType = normalized(bill.bill_type);
+  const billStatus = normalized(bill.bill_status);
+  const dueDate = bill.due_date ? String(bill.due_date).slice(0, 10) : "";
+
+  if (
+    balance <= 0 ||
+    !dueDate ||
+    billType === "security deposit" ||
+    ["cancelled", "draft", "pending approval"].includes(billStatus)
+  ) {
+    return {
+      accruedFine: 0,
+      waivedAmount: 0,
+      payableFine: 0,
+      overdueDays: 0,
+      waiverStatus: null,
+    };
+  }
+
+  let accruedFine = 0;
+  try {
+    accruedFine = calculateLateFee(dueDate);
+  } catch {
+    accruedFine = 0;
+  }
+
+  if (accruedFine <= 0) {
+    return {
+      accruedFine: 0,
+      waivedAmount: 0,
+      payableFine: 0,
+      overdueDays: 0,
+      waiverStatus: null,
+    };
+  }
+
+  const overdueDays = Math.round(accruedFine / LATE_FEE_DAILY_RATE);
+  const matchingWaiver = fineWaivers.find((w) => String(w.bill_id) === billId);
+  let waivedAmount = 0;
+  if (matchingWaiver) {
+    if (matchingWaiver.status === "Approved") {
+      waivedAmount = accruedFine;
+    } else if (matchingWaiver.status === "Partially Approved") {
+      waivedAmount = Math.min(
+        accruedFine,
+        Math.max(0, roundMoney(Number(matchingWaiver.waived_amount || 0))),
+      );
+    }
+  }
+  const payableFine = Math.max(roundMoney(accruedFine - waivedAmount), 0);
+
+  return {
+    accruedFine,
+    waivedAmount,
+    payableFine,
+    overdueDays,
+    waiverStatus: matchingWaiver?.status ?? null,
+  };
+}
+
 export function buildResidentFinancialSummary({
   admission,
   room,
   bills,
   payments,
+  fineWaivers = [],
 }: {
   admission: FinancialRow | null;
   room: FinancialRow | null;
   bed: FinancialRow | null;
   bills: FinancialRow[];
   payments: FinancialRow[];
+  fineWaivers?: FineWaiverSummary[];
 }): ResidentFinancialSummary {
   // No current admission means no current account obligations.
   if (!admission?.id || !["Pending", "Active"].includes(String(admission.status))) {
@@ -145,6 +255,10 @@ export function buildResidentFinancialSummary({
   const unpaidRentDeadlines: string[] = [];
   const utilityItems: FinancialLineItem[] = [];
   const otherItems: FinancialLineItem[] = [];
+  const fineItems: FineLineItem[] = [];
+  let fineCharges = 0;
+  let fineWaived = 0;
+  let fineDue = 0;
 
   for (const item of regularBillItems) {
     let paymentRemaining = item.appliedPaid;
@@ -194,6 +308,36 @@ export function buildResidentFinancialSummary({
       const outstanding = Math.max(roundMoney(netAmount - paymentRemaining), 0);
       paymentRemaining = Math.max(roundMoney(paymentRemaining - netAmount), 0);
       otherItems.push({ id: `${item.id}-${kind}`, title: `${kind} · ${item.month || "Bill"}`, amount: outstanding, dueDate: item.dueDate, status: outstanding === 0 ? "Paid" : item.status, month: item.month });
+    }
+
+    const billFine = calculateBillFineSummary(item.bill, item.balance, fineWaivers);
+    if (billFine.accruedFine > 0) {
+      fineCharges += billFine.accruedFine;
+      fineWaived += billFine.waivedAmount;
+      fineDue += billFine.payableFine;
+      const rawDueDate = value(item.bill, "due_date")
+        ? String(value(item.bill, "due_date")).slice(0, 10)
+        : item.dueDate;
+      const billNo = String(value(item.bill, "bill_number") ?? "Rent Bill");
+      fineItems.push({
+        id: `${item.id}-late-fine`,
+        billId: item.id,
+        billNumber: billNo,
+        title: `Late Fine · ${billNo} (${item.month || "Rent"})`,
+        overdueDays: billFine.overdueDays,
+        accruedAmount: billFine.accruedFine,
+        waivedAmount: billFine.waivedAmount,
+        amount: billFine.payableFine,
+        dueDate: rawDueDate,
+        status:
+          billFine.payableFine === 0
+            ? "Waived"
+            : billFine.waivedAmount > 0
+            ? "Partially Waived"
+            : "Charged",
+        waiverStatus: billFine.waiverStatus,
+        month: item.month,
+      });
     }
   }
 
@@ -262,17 +406,25 @@ export function buildResidentFinancialSummary({
         ? "Pending"
         : "Paid";
 
+  const roundedRentDue = roundMoney(rentDue);
+  const roundedDepositBalance = Math.max(roundMoney(depositRequired - depositPaid), 0);
+  const roundedFineDue = roundMoney(fineDue);
+
   return {
     monthlyRent,
-    monthlyRentDue: roundMoney(rentDue),
+    monthlyRentDue: roundedRentDue,
     rentDueDate: unpaidRentDeadlines.sort()[0] ?? null,
     rentStatus: !currentBill ? "Not Billed" : rentDue === 0 ? "Paid" : rentOverdue ? "Overdue" : "Pending",
     depositRequired,
     depositPaid,
-    depositBalance: Math.max(roundMoney(depositRequired - depositPaid), 0),
+    depositBalance: roundedDepositBalance,
     depositStatus,
     utilityItems,
     otherItems,
+    fineItems,
+    fineCharges: roundMoney(fineCharges),
+    fineWaived: roundMoney(fineWaived),
+    fineDue: roundedFineDue,
     rentCharges: roundMoney(rentCharges),
     rentPaid: roundMoney(rentPaid),
     utilityCharges: roundMoney(utilityCharges),
@@ -282,6 +434,8 @@ export function buildResidentFinancialSummary({
     verifiedPayments,
     appliedPayments,
     totalOutstanding,
+    totalPayableWithFines: roundMoney(roundedRentDue + roundedDepositBalance + roundedFineDue),
+    totalOutstandingWithFines: roundMoney(totalOutstanding + roundedFineDue),
     paymentDeadline: deadlines[0] ?? null,
     accountStatus,
   };

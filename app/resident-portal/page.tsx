@@ -21,6 +21,10 @@ import {
   isNoticeVisibleToResident,
   type NoticeVisibilityRecord,
 } from "@/lib/noticeVisibility";
+import {
+  calculateBillFineSummary,
+  type FineWaiverSummary,
+} from "@/lib/residentFinancialSummary";
 
 type GenericRow = Record<string, unknown>;
 type PortalNotice = GenericRow & NoticeVisibilityRecord;
@@ -88,6 +92,7 @@ export default function ResidentPortalPage() {
   const [bills, setBills] = useState<GenericRow[]>([]);
   const [payments, setPayments] = useState<GenericRow[]>([]);
   const [receipts, setReceipts] = useState<GenericRow[]>([]);
+  const [fineWaivers, setFineWaivers] = useState<FineWaiverSummary[]>([]);
   const [notices, setNotices] = useState<PortalNotice[]>([]);
   const [inspections, setInspections] = useState<GenericRow[]>([]);
   const [maintenance, setMaintenance] = useState<GenericRow[]>([]);
@@ -224,6 +229,7 @@ export default function ResidentPortalPage() {
     setBills(billsWithFollowups);
     setPayments(protectedData.payments);
     setReceipts(protectedData.receipts);
+    setFineWaivers(protectedData.fineWaivers ?? []);
     setNotices(filteredNotices);
     setInspections((inspectionsResult.data ?? []) as GenericRow[]);
     setMaintenance((maintenanceResult.data ?? []) as GenericRow[]);
@@ -380,6 +386,7 @@ export default function ResidentPortalPage() {
         bed={bed}
         bills={bills}
         payments={payments}
+        fineWaivers={fineWaivers}
       />
 
       <div className="mx-auto max-w-7xl space-y-6">
@@ -467,7 +474,7 @@ export default function ResidentPortalPage() {
                   </p>
                 </Card>
               )}
-              <div id="financial-summary"><FinancialSummary admission={admission} room={room} bed={bed} bills={bills} payments={payments} /></div>
+              <div id="financial-summary"><FinancialSummary admission={admission} room={room} bed={bed} bills={bills} payments={payments} fineWaivers={fineWaivers} /></div>
               
               <Card title="Current Admission">
                 <InfoGrid
@@ -614,22 +621,34 @@ export default function ResidentPortalPage() {
 
               <Card title="My Bills">
                 <DataTable
-                  headers={["Bill No.", "Month", "Total", "Paid", "Balance", "Due Date", "Status"]}
-                  rows={bills.map((bill) => [
-                    firstText(bill, ["bill_number"]) || "—",
-                    firstText(bill, ["billing_month"]).slice(0, 7) || "—",
-                    money(bill.total_amount),
-                    money(verifiedByBill.get(text(bill.id)) ?? 0),
-                    money(
-                      Math.max(
-                        Number(bill.total_amount || 0) -
-                          (verifiedByBill.get(text(bill.id)) ?? 0),
-                        0
-                      )
-                    ),
-                    firstText(bill, ["due_date"]).slice(0, 10) || "—",
-                    firstText(bill, ["bill_status"]) || "Pending",
-                  ])}
+                  headers={["Bill No.", "Month", "Late Fine", "Total (Incl. Fine)", "Paid", "Balance (Incl. Fine)", "Due Date", "Status"]}
+                  rows={bills.map((bill) => {
+                    const paid = verifiedByBill.get(text(bill.id)) ?? 0;
+                    const balance = Math.max(Number(bill.total_amount || 0) - paid, 0);
+                    const fine = calculateBillFineSummary(bill, balance, fineWaivers);
+                    return [
+                      firstText(bill, ["bill_number"]) || "—",
+                      firstText(bill, ["billing_month"]).slice(0, 7) || "—",
+                      fine.accruedFine > 0 ? (
+                        fine.payableFine === 0 ? (
+                          <span key={`fine-${text(bill.id)}`} className="font-semibold text-emerald-700">
+                            Waived
+                          </span>
+                        ) : (
+                          <span key={`fine-${text(bill.id)}`} className="font-bold text-red-700">
+                            {money(fine.payableFine)} ({fine.overdueDays}d)
+                          </span>
+                        )
+                      ) : (
+                        "—"
+                      ),
+                      money(Number(bill.total_amount || 0) + fine.payableFine),
+                      money(paid),
+                      money(balance + fine.payableFine),
+                      firstText(bill, ["due_date"]).slice(0, 10) || "—",
+                      firstText(bill, ["bill_status"]) || "Pending",
+                    ];
+                  })}
                 />
 
                 {!isReadOnlyView && (

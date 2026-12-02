@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   buildResidentFinancialSummary,
   type FinancialRow,
+  type FineWaiverSummary,
 } from "@/lib/residentFinancialSummary";
 import { rentPeriodLabel } from "@/lib/paymentReceiptPurpose";
 
@@ -47,6 +48,7 @@ export default function ResidentDuesPopup({
   bed,
   bills,
   payments,
+  fineWaivers = [],
 }: {
   residentId: string;
   residentName?: string;
@@ -57,6 +59,7 @@ export default function ResidentDuesPopup({
   bed: FinancialRow | null;
   bills: FinancialRow[];
   payments: FinancialRow[];
+  fineWaivers?: FineWaiverSummary[];
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const [acknowledged, setAcknowledged] = useState(false);
@@ -71,11 +74,11 @@ export default function ResidentDuesPopup({
   }, []);
 
   const financial = useMemo(
-    () => buildResidentFinancialSummary({ admission, room, bed, bills, payments }),
-    [admission, room, bed, bills, payments]
+    () => buildResidentFinancialSummary({ admission, room, bed, bills, payments, fineWaivers }),
+    [admission, room, bed, bills, payments, fineWaivers]
   );
 
-  const totalOutstanding = financial.totalOutstanding;
+  const totalOutstanding = financial.totalOutstandingWithFines;
   const hasDues = totalOutstanding > 0;
 
   // Earliest deadline calculation & urgency level
@@ -360,6 +363,28 @@ export default function ResidentDuesPopup({
                         </p>
                       </div>
                       <span className="font-black text-slate-900 dark:text-white">
+                        {money(item.amount)}
+                      </span>
+                    </div>
+                  ))}
+
+                {/* Implemented Late Fines */}
+                {financial.fineItems
+                  .filter((item) => item.amount > 0)
+                  .map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between rounded-xl border border-red-200 bg-red-50/70 p-3 dark:border-red-900/60 dark:bg-red-950/30"
+                    >
+                      <div>
+                        <p className="font-semibold text-red-900 dark:text-red-200">
+                          ⚠️ {item.title}
+                        </p>
+                        <p className="text-xs text-red-700 dark:text-red-300">
+                          {item.overdueDays} day{item.overdueDays === 1 ? "" : "s"} overdue @ Rs. 300/day
+                        </p>
+                      </div>
+                      <span className="font-black text-red-700 dark:text-red-300">
                         {money(item.amount)}
                       </span>
                     </div>

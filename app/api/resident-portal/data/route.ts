@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { isUnapprovedBill } from "@/lib/billApproval";
+import { getResidentWaiverRequests } from "@/lib/fineWaivers";
 
 const CURRENT_ADMISSION_STATUSES = new Set(["Pending", "Active"]);
 const CURRENT_CONTRACT_STATUSES = new Set([
@@ -102,7 +103,7 @@ export async function GET(request: NextRequest) {
     if (admissions.length > 1) return jsonError("Multiple current admissions require staff review before displaying financial balances.", 409);
     const admission = admissions[0] ?? null;
 
-    const [contractResult, billsResult, paymentsResult, receiptsResult, roomResult, bedResult] =
+    const [contractResult, billsResult, paymentsResult, receiptsResult, roomResult, bedResult, fineWaivers] =
       await Promise.all([
         admission
           ? supabaseAdmin
@@ -148,6 +149,7 @@ export async function GET(request: NextRequest) {
               .eq("id", admission.bed_id)
               .maybeSingle()
           : Promise.resolve({ data: null, error: null }),
+        getResidentWaiverRequests(residentId).catch(() => []),
       ]);
 
     const queryError =
@@ -191,6 +193,10 @@ export async function GET(request: NextRequest) {
       (receipt) => !receipt.bill_id || visibleBillIds.has(String(receipt.bill_id)),
     );
 
+    const visibleWaivers = fineWaivers.filter(
+      (waiver) => !waiver.bill_id || visibleBillIds.has(String(waiver.bill_id)),
+    );
+
     return NextResponse.json(
       {
         data: {
@@ -202,6 +208,7 @@ export async function GET(request: NextRequest) {
           bills: visibleBills,
           payments: normalizedPayments,
           receipts: visibleReceipts,
+          fineWaivers: visibleWaivers,
         },
       },
       { headers: { "Cache-Control": "private, no-store" } },
