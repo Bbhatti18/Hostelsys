@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
+import ResidentPageHeader from "@/components/layout/ResidentPageHeader";
 import {
   resolveAuthenticatedResident,
   type AuthenticatedResident,
@@ -14,12 +15,21 @@ import {
   type BillLifecycleStatus,
 } from "@/lib/financials";
 import { calculateBillFineSummary } from "@/lib/residentFinancialSummary";
+import { paymentBillAmounts } from "@/lib/paymentAllocations";
 import type { FineWaiverRequest, FineWaiverStatus } from "@/lib/fineWaivers";
+import {
+  formatMoneyPKR,
+  formatMonthYear,
+  formatReadableBillTitle,
+  formatShortBillRef,
+  formatShortDate,
+} from "@/lib/residentPortalLabels";
 
 type BillStatus = BillLifecycleStatus;
 
 type Bill = {
   id: string;
+  admission_id?: string | null;
   bill_number: string;
   resident_id: string;
   billing_month: string;
@@ -54,25 +64,14 @@ type Payment = {
 };
 
 const inputClass =
-  "w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100";
+  "w-full min-h-[44px] rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100";
 
 function normalized(value: unknown) {
   return String(value ?? "").trim().toLowerCase();
 }
 
 function money(value: unknown) {
-  return new Intl.NumberFormat("en-PK", {
-    style: "currency",
-    currency: "PKR",
-    maximumFractionDigits: 0,
-  }).format(Number(value || 0));
-}
-
-function monthLabel(value: string) {
-  const parsed = new Date(`${value.slice(0, 7)}-01T00:00:00`);
-  return Number.isNaN(parsed.getTime())
-    ? value
-    : parsed.toLocaleDateString("en-PK", { month: "long", year: "numeric" });
+  return formatMoneyPKR(value);
 }
 
 function statusClass(status: BillStatus) {
@@ -98,6 +97,7 @@ function waiverBadgeClass(status: FineWaiverStatus) {
 
 export default function ResidentBillsPage() {
   const [resident, setResident] = useState<AuthenticatedResident | null>(null);
+  const [currentAdmissionId, setCurrentAdmissionId] = useState<string | null>(null);
   const [bills, setBills] = useState<Bill[]>([]);
   const [waiverRequests, setWaiverRequests] = useState<FineWaiverRequest[]>([]);
   const [selectedBill, setSelectedBill] = useState<Bill | null>(null);
@@ -116,6 +116,13 @@ export default function ResidentBillsPage() {
   const [waiverSuccessMsg, setWaiverSuccessMsg] = useState<string | null>(null);
   const [waiverErrorMsg, setWaiverErrorMsg] = useState<string | null>(null);
 
+  useEffect(() => {
+    const tabParam = new URLSearchParams(window.location.search).get("tab");
+    if (tabParam === "waivers") {
+      setActiveTab("waivers");
+    }
+  }, []);
+
   const loadBills = useCallback(async () => {
     setLoading(true);
     setError("");
@@ -130,16 +137,12 @@ export default function ResidentBillsPage() {
     }
 
     const portalResult = await loadResidentPortalData();
-    if (
-      !portalResult.data ||
-      portalResult.data.resident.id !== resolved.resident.id
-    ) {
+    if (!portalResult.data || portalResult.data.resident.id !== resolved.resident.id) {
       setError(portalResult.error || "Your resident account could not be verified.");
       setLoading(false);
       return;
     }
 
-    // Fetch fine waiver requests for this resident
     let residentWaivers: FineWaiverRequest[] = portalResult.data.fineWaivers ?? [];
     try {
       const {
@@ -171,18 +174,16 @@ export default function ResidentBillsPage() {
       if (!isVerified && !isPending) continue;
 
       const targetMap = isVerified ? verifiedByBill : pendingByBill;
-      const allocs =
-        Array.isArray(payment.allocations) && payment.allocations.length > 0
-          ? payment.allocations
-          : payment.bill_id
-          ? [{ bill_id: payment.bill_id, amount: Number(payment.amount || 0) }]
-          : [];
+      const allocs = paymentBillAmounts(
+        payment,
+        Array.isArray(payment.allocations) ? payment.allocations : [],
+      );
 
       for (const allocation of allocs) {
         if (!allocation.bill_id) continue;
         targetMap.set(
           allocation.bill_id,
-          roundMoney((targetMap.get(allocation.bill_id) ?? 0) + Number(allocation.amount || 0))
+          roundMoney((targetMap.get(allocation.bill_id) ?? 0) + Number(allocation.amount || 0)),
         );
       }
     }
@@ -219,7 +220,7 @@ export default function ResidentBillsPage() {
       const followupsList = Array.isArray(item.followups) ? item.followups : [];
       const commitment =
         followupsList.find(
-          (f: Record<string, unknown>) => f.kind === "commitment" && f.status !== "Resolved"
+          (f: Record<string, unknown>) => f.kind === "commitment" && f.status !== "Resolved",
         ) ||
         followupsList.find((f: Record<string, unknown>) => f.kind === "commitment") ||
         followupsList[0];
@@ -234,47 +235,57 @@ export default function ResidentBillsPage() {
       }
     }
 
-    const calculatedBills = (portalResult.data.bills as Bill[]).map((bill) => {
-      const paid = verifiedByBill.get(bill.id) ?? 0;
-      const pending = pendingByBill.get(bill.id) ?? 0;
-      const total = Number(bill.total_amount || 0);
-      const balance = Math.max(roundMoney(total - paid), 0);
-      const cancelled = normalized(bill.bill_status) === "cancelled";
-      const followup = followupsByBill.get(bill.id);
+    const admissionId = portalResult.data.admission?.id
+      ? String(portalResult.data.admission.id)
+      : null;
+    setCurrentAdmissionId(admissionId);
 
-      let computedStatus: BillStatus;
-      if (cancelled) {
-        computedStatus = "Cancelled";
-      } else if (total > 0 && balance === 0) {
-        computedStatus = "Paid";
-      } else if (paid > 0 && balance > 0) {
-        computedStatus = "Partially Paid";
-      } else if (pending > 0 && pending < total) {
-        computedStatus = "Partially Paid";
-      } else {
-        computedStatus = deriveBillStatus(total, paid, bill.due_date, bill.bill_status);
-      }
+    const calculatedBills = (portalResult.data.bills as Bill[])
+      .filter((bill) => !["draft", "pending approval"].includes(normalized(bill.bill_status)))
+      .map((bill) => {
+        const paid = verifiedByBill.get(bill.id) ?? 0;
+        const pending = pendingByBill.get(bill.id) ?? 0;
+        const total = Number(bill.total_amount || 0);
+        const balance = Math.max(roundMoney(total - paid), 0);
+        const cancelled = normalized(bill.bill_status) === "cancelled";
+        const followup = followupsByBill.get(bill.id);
+        const effectiveDue =
+          balance > 0 && followup?.remaining_payment_date
+            ? followup.remaining_payment_date
+            : bill.due_date;
 
-      // Calculate Rs. 300/day late fee if due date has passed and non-deposit bill has balance
-      const fine = calculateBillFineSummary(bill, balance, residentWaivers);
-      const matchingWaiver = residentWaivers.find((w) => w.bill_id === bill.id);
+        let computedStatus: BillStatus;
+        if (cancelled) {
+          computedStatus = "Cancelled";
+        } else if (total > 0 && balance === 0) {
+          computedStatus = "Paid";
+        } else if (paid > 0 && balance > 0) {
+          computedStatus = "Partially Paid";
+        } else if (pending > 0 && pending < total) {
+          computedStatus = "Partially Paid";
+        } else {
+          computedStatus = deriveBillStatus(total, paid, effectiveDue, bill.bill_status);
+        }
 
-      return {
-        ...bill,
-        paid_amount: paid,
-        pending_amount: pending,
-        balance_amount: balance,
-        bill_status: computedStatus,
-        remaining_payment_date: followup?.remaining_payment_date ?? null,
-        remaining_payment_amount: followup?.remaining_payment_amount ?? null,
-        remaining_payment_note: followup?.remaining_payment_note ?? null,
-        remaining_payment_status: followup?.remaining_payment_status ?? null,
-        accrued_fine: fine.accruedFine,
-        payable_fine: fine.payableFine,
-        overdue_days: fine.overdueDays,
-        waiver_request: matchingWaiver,
-      } as Bill;
-    });
+        const fine = calculateBillFineSummary(bill, balance, residentWaivers);
+        const matchingWaiver = residentWaivers.find((w) => w.bill_id === bill.id);
+
+        return {
+          ...bill,
+          paid_amount: paid,
+          pending_amount: pending,
+          balance_amount: balance,
+          bill_status: computedStatus,
+          remaining_payment_date: followup?.remaining_payment_date ?? null,
+          remaining_payment_amount: followup?.remaining_payment_amount ?? null,
+          remaining_payment_note: followup?.remaining_payment_note ?? null,
+          remaining_payment_status: followup?.remaining_payment_status ?? null,
+          accrued_fine: fine.accruedFine,
+          payable_fine: fine.payableFine,
+          overdue_days: fine.overdueDays,
+          waiver_request: matchingWaiver,
+        } as Bill;
+      });
 
     setResident(portalResult.data.resident);
     setBills(calculatedBills);
@@ -289,7 +300,7 @@ export default function ResidentBillsPage() {
   function openWaiverModal(bill: Bill) {
     setRequestingWaiverBill(bill);
     setWaiverType("FULL");
-    setPartialAmount(String(bill.accrued_fine / 2));
+    setPartialAmount(String(Math.round(bill.accrued_fine / 2)));
     setWaiverReason("");
     setWaiverErrorMsg(null);
     setWaiverSuccessMsg(null);
@@ -313,7 +324,7 @@ export default function ResidentBillsPage() {
     }
 
     if (!waiverReason.trim()) {
-      setWaiverErrorMsg("Please enter an explanation or reason for the waiver request.");
+      setWaiverErrorMsg("Please explain why you are requesting a fine waiver.");
       return;
     }
 
@@ -325,7 +336,7 @@ export default function ResidentBillsPage() {
         return;
       }
       if (reqAmount > fineAmount) {
-        setWaiverErrorMsg(`Partial waiver cannot exceed the total fine of Rs. ${fineAmount}.`);
+        setWaiverErrorMsg(`Partial waiver cannot exceed the total fine of Rs ${fineAmount}.`);
         return;
       }
     }
@@ -360,7 +371,7 @@ export default function ResidentBillsPage() {
         throw new Error(data.error || "Failed to submit waiver request.");
       }
 
-      setWaiverSuccessMsg("Your fine waiver request has been submitted to administration for review.");
+      setWaiverSuccessMsg("Your fine waiver request has been sent to administration for review.");
       closeWaiverModal();
       await loadBills();
     } catch (err: unknown) {
@@ -370,8 +381,27 @@ export default function ResidentBillsPage() {
     }
   }
 
+  // Scope current bills to active admission (matches Dashboard & Payments 100%)
+  const currentAdmissionBills = useMemo(
+    () =>
+      currentAdmissionId
+        ? bills.filter((bill) => String(bill.admission_id ?? "") === currentAdmissionId)
+        : bills,
+    [bills, currentAdmissionId],
+  );
+
+  const previousAdmissionBills = useMemo(
+    () =>
+      currentAdmissionId
+        ? bills.filter((bill) => String(bill.admission_id ?? "") !== currentAdmissionId)
+        : [],
+    [bills, currentAdmissionId],
+  );
+
   const billTotals = useMemo(() => {
-    const activeBills = bills.filter((b) => normalized(b.bill_status) !== "cancelled");
+    const activeBills = currentAdmissionBills.filter(
+      (b) => normalized(b.bill_status) !== "cancelled",
+    );
     const billsBalance = roundMoney(
       activeBills.reduce((sum, b) => sum + Number(b.balance_amount || 0), 0),
     );
@@ -383,11 +413,11 @@ export default function ResidentBillsPage() {
       finesPayable,
       totalPayableWithFines: roundMoney(billsBalance + finesPayable),
     };
-  }, [bills]);
+  }, [currentAdmissionBills]);
 
   const filteredBills = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return bills.filter((bill) => {
+    return currentAdmissionBills.filter((bill) => {
       const isPartiallyPaid =
         bill.bill_status === "Partially Paid" ||
         (Number(bill.paid_amount) > 0 && Number(bill.balance_amount) > 0) ||
@@ -404,97 +434,52 @@ export default function ResidentBillsPage() {
         (statusFilter === "Partially Paid"
           ? isPartiallyPaid
           : statusFilter === "Paid"
-          ? isCompletelyPaid
-          : bill.bill_status === statusFilter);
+            ? isCompletelyPaid
+            : bill.bill_status === statusFilter);
 
       const matchesSearch =
         !query ||
         bill.bill_number.toLowerCase().includes(query) ||
-        monthLabel(bill.billing_month).toLowerCase().includes(query) ||
-        (bill.remaining_payment_date ?? "").toLowerCase().includes(query) ||
+        formatShortBillRef(bill.bill_number).toLowerCase().includes(query) ||
+        formatReadableBillTitle(bill).toLowerCase().includes(query) ||
+        formatMonthYear(bill.billing_month).toLowerCase().includes(query) ||
         (bill.remaining_payment_note ?? "").toLowerCase().includes(query);
       return matchesStatus && matchesSearch;
     });
-  }, [bills, search, statusFilter]);
+  }, [currentAdmissionBills, search, statusFilter]);
 
-  async function openBill(billId: string, print = false) {
+  function openBill(billId: string, print = false) {
     const found = bills.find((b) => b.id === billId);
-    if (found) {
-      setSelectedBill(found);
-      if (print) window.setTimeout(() => window.print(), 0);
+    if (!found) {
+      setError("This bill could not be opened. Please refresh and try again.");
       return;
     }
-
-    const portalResult = await loadResidentPortalData();
-    if (!portalResult.data) {
-      setError(portalResult.error);
-      return;
-    }
-
-    const currentBill = (portalResult.data.bills as Bill[]).find((bill) => bill.id === billId);
-    if (!currentBill) {
-      setError("This bill could not be opened. Refresh and try again.");
-      return;
-    }
-
-    const paid = roundMoney(
-      (portalResult.data.payments as Payment[])
-        .filter(
-          (payment) =>
-            payment.bill_id === billId && normalized(payment.payment_status) === "verified"
-        )
-        .reduce((sum, payment) => sum + Number(payment.amount || 0), 0)
-    );
-    const total = Number(currentBill.total_amount || 0);
-    const cancelled = normalized(currentBill.bill_status) === "cancelled";
-    const calculated: Bill = {
-      ...currentBill,
-      paid_amount: paid,
-      balance_amount: Math.max(roundMoney(total - paid), 0),
-      bill_status: cancelled
-        ? "Cancelled"
-        : deriveBillStatus(total, paid, currentBill.due_date, currentBill.bill_status),
-      accrued_fine: 0,
-      payable_fine: 0,
-      overdue_days: 0,
-    };
-
-    setSelectedBill(calculated);
-    if (print) window.setTimeout(() => window.print(), 0);
+    setSelectedBill(found);
+    if (print) window.setTimeout(() => window.print(), 100);
   }
 
   return (
     <main className="min-h-screen bg-slate-50 p-4 sm:p-6 lg:p-8">
-      <div className="mx-auto max-w-7xl space-y-6">
-        {/* Page Header */}
-        <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6 print:border-0 print:shadow-none">
-          <p className="text-sm font-semibold uppercase tracking-[0.2em] text-indigo-600">
-            University Girls Hostel
-          </p>
-          <h1 className="mt-2 text-2xl font-bold text-slate-900 sm:text-3xl">My Bills & Fines</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            {resident
-              ? `Financial records for ${resident.full_name ?? "Resident"}. Daily late fine of Rs. 300 applies after due date.`
-              : "Your bill history and outstanding balances."}
-          </p>
-          <div className="mt-4 flex flex-wrap gap-3 print:hidden">
-            <Link
-              href="/resident-portal"
-              className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              Portal Home
-            </Link>
+      <div className="mx-auto max-w-6xl space-y-5">
+        <ResidentPageHeader
+          title="My Bills & Late Fines"
+          description={
+            resident
+              ? `Monthly bills and fines for ${resident.full_name ?? "Resident"}. Overdue rent carries a Rs 300/day late fine.`
+              : "Review your monthly rent bills, utility charges, and late fines."
+          }
+          actions={
             <Link
               href="/resident-portal/payments"
-              className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+              className="inline-flex min-h-[42px] items-center justify-center rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white shadow-2xs transition hover:bg-indigo-700"
             >
-              Payments & Receipts
+              Pay Fee / Upload Receipt
             </Link>
-          </div>
-        </section>
+          }
+        />
 
         {waiverSuccessMsg && (
-          <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800">
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800">
             <span>✓ {waiverSuccessMsg}</span>
             <button
               type="button"
@@ -512,81 +497,87 @@ export default function ResidentBillsPage() {
           </section>
         )}
 
-        {/* Bills & Fines Summary Strip */}
-        {!loading && (
-          <section className="grid gap-3 sm:grid-cols-3 print:hidden">
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Bills Outstanding
-              </p>
-              <p className="mt-1 text-2xl font-black text-slate-900">
-                {money(billTotals.billsBalance)}
-              </p>
-            </div>
-            <div
-              className={`rounded-2xl border p-4 shadow-xs ${
-                billTotals.finesPayable > 0
-                  ? "border-red-200 bg-red-50"
-                  : "border-slate-200 bg-white"
-              }`}
-            >
-              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Late Fines Implemented
-              </p>
-              <p
-                className={`mt-1 text-2xl font-black ${
-                  billTotals.finesPayable > 0 ? "text-red-700" : "text-slate-900"
+        {/* Summary Strip */}
+        <section className="grid grid-cols-1 gap-3 sm:grid-cols-3 print:hidden">
+          {loading ? (
+            [1, 2, 3].map((k) => (
+              <div key={k} className="h-20 animate-pulse rounded-2xl border border-slate-200 bg-white" />
+            ))
+          ) : (
+            <>
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+                <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Bills Outstanding
+                </p>
+                <p className="mt-1 text-2xl font-black text-slate-900">
+                  {money(billTotals.billsBalance)}
+                </p>
+              </div>
+              <div
+                className={`rounded-2xl border p-4 shadow-2xs ${
+                  billTotals.finesPayable > 0
+                    ? "border-red-200 bg-red-50"
+                    : "border-slate-200 bg-white"
                 }`}
               >
-                {money(billTotals.finesPayable)}
-              </p>
-            </div>
-            <div
-              className={`rounded-2xl border p-4 shadow-xs ${
-                billTotals.totalPayableWithFines > 0
-                  ? "border-indigo-200 bg-indigo-50/70"
-                  : "border-emerald-200 bg-emerald-50"
-              }`}
-            >
-              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Total Payable (Incl. Fines)
-              </p>
-              <p
-                className={`mt-1 text-2xl font-black ${
-                  billTotals.totalPayableWithFines > 0 ? "text-indigo-900" : "text-emerald-700"
+                <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Late Fines Due
+                </p>
+                <p
+                  className={`mt-1 text-2xl font-black ${
+                    billTotals.finesPayable > 0 ? "text-red-700" : "text-slate-900"
+                  }`}
+                >
+                  {money(billTotals.finesPayable)}
+                </p>
+              </div>
+              <div
+                className={`rounded-2xl border p-4 shadow-2xs ${
+                  billTotals.totalPayableWithFines > 0
+                    ? "border-indigo-200 bg-indigo-50/70"
+                    : "border-emerald-200 bg-emerald-50"
                 }`}
               >
-                {money(billTotals.totalPayableWithFines)}
-              </p>
-            </div>
-          </section>
-        )}
+                <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Total Payable Now
+                </p>
+                <p
+                  className={`mt-1 text-2xl font-black ${
+                    billTotals.totalPayableWithFines > 0 ? "text-indigo-900" : "text-emerald-700"
+                  }`}
+                >
+                  {money(billTotals.totalPayableWithFines)}
+                </p>
+              </div>
+            </>
+          )}
+        </section>
 
         {/* Tab Navigation */}
-        <div className="flex border-b border-slate-200 gap-2 print:hidden">
+        <div className="flex gap-2 border-b border-slate-200 print:hidden">
           <button
             type="button"
             onClick={() => setActiveTab("bills")}
-            className={`pb-3 px-5 text-sm font-bold border-b-2 transition ${
+            className={`min-h-[44px] border-b-2 px-4 text-sm font-bold transition ${
               activeTab === "bills"
-                ? "border-indigo-600 text-indigo-600"
+                ? "border-indigo-600 text-indigo-700"
                 : "border-transparent text-slate-500 hover:text-slate-800"
             }`}
           >
-            My Bills
+            My Bills ({currentAdmissionBills.length})
           </button>
           <button
             type="button"
             onClick={() => setActiveTab("waivers")}
-            className={`pb-3 px-5 text-sm font-bold border-b-2 transition flex items-center gap-2 ${
+            className={`flex min-h-[44px] items-center gap-2 border-b-2 px-4 text-sm font-bold transition ${
               activeTab === "waivers"
-                ? "border-indigo-600 text-indigo-600"
+                ? "border-indigo-600 text-indigo-700"
                 : "border-transparent text-slate-500 hover:text-slate-800"
             }`}
           >
             Fine Waiver Requests
             {waiverRequests.length > 0 && (
-              <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-xs text-indigo-700 font-bold">
+              <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-bold text-indigo-700">
                 {waiverRequests.length}
               </span>
             )}
@@ -595,13 +586,13 @@ export default function ResidentBillsPage() {
 
         {/* TAB 1: MY BILLS */}
         {activeTab === "bills" && (
-          <section className="rounded-3xl border border-slate-200 bg-white shadow-sm print:hidden">
-            <div className="grid gap-3 border-b border-slate-200 p-4 sm:p-5 md:grid-cols-[1fr_220px_auto]">
+          <section className="rounded-2xl border border-slate-200 bg-white shadow-2xs sm:rounded-3xl print:hidden">
+            <div className="grid gap-3 border-b border-slate-200 p-4 sm:p-5 md:grid-cols-[1fr_200px_auto]">
               <input
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 className={inputClass}
-                placeholder="Search bill number or month"
+                placeholder="Search month or bill (e.g. December)"
               />
               <select
                 value={statusFilter}
@@ -615,7 +606,7 @@ export default function ResidentBillsPage() {
               <button
                 type="button"
                 onClick={() => void loadBills()}
-                className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold hover:bg-slate-50"
+                className="min-h-[44px] rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
               >
                 Refresh
               </button>
@@ -628,144 +619,140 @@ export default function ResidentBillsPage() {
               ) : filteredBills.length === 0 ? (
                 <p className="px-4 py-12 text-center text-sm text-slate-500">No bills found.</p>
               ) : (
-                filteredBills.map((bill) => (
-                  <article key={bill.id} className="space-y-3 p-4">
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <p className="font-bold text-slate-900">{bill.bill_number}</p>
-                        <p className="mt-0.5 text-xs text-slate-500">
-                          {monthLabel(bill.billing_month)} · Due {bill.due_date}
-                          {bill.remaining_payment_date &&
-                            (Number(bill.balance_amount) <= 0 ? (
-                              <span className="ml-1 text-emerald-700 font-semibold">
-                                · Settled ({bill.remaining_payment_date})
-                              </span>
-                            ) : (
-                              <span className="ml-1 text-indigo-700 font-semibold">
-                                · Remaining Due: {bill.remaining_payment_date}
-                              </span>
-                            ))}
-                        </p>
-                      </div>
-                      <span
-                        className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold ${
-                          Number(bill.balance_amount) <= 0 && Number(bill.total_amount) > 0
-                            ? "bg-emerald-100 text-emerald-800"
-                            : statusClass(bill.bill_status)
-                        }`}
-                      >
-                        {Number(bill.balance_amount) <= 0 && Number(bill.total_amount) > 0
-                          ? "✓ Completely Paid"
-                          : bill.bill_status}
-                      </span>
-                    </div>
+                filteredBills.map((bill) => {
+                  const isSettled = Number(bill.balance_amount) <= 0 && Number(bill.total_amount) > 0;
+                  const totalWithFine = roundMoney(Number(bill.total_amount || 0) + Number(bill.payable_fine || 0));
+                  const outstandingWithFine = roundMoney(Number(bill.balance_amount || 0) + Number(bill.payable_fine || 0));
 
-                    {/* Fine details banner if fine accrued */}
-                    {bill.accrued_fine > 0 && Number(bill.balance_amount) > 0 && (
-                      <div className="rounded-xl border border-red-200 bg-red-50/70 p-3 text-xs space-y-1">
-                        <div className="flex items-center justify-between">
-                          <span className="font-bold text-red-800">
-                            Late Fine ({bill.overdue_days} days @ Rs. 300/day):
-                          </span>
-                          <span className="font-bold text-red-900">{money(bill.payable_fine)}</span>
+                  return (
+                    <article key={bill.id} className="space-y-3 p-4">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-slate-900">
+                            {formatReadableBillTitle(bill)}
+                          </p>
+                          <p className="mt-0.5 text-xs text-slate-500">
+                            Ref: {formatShortBillRef(bill.bill_number)} · Due {formatShortDate(bill.due_date)}
+                          </p>
+                          {bill.remaining_payment_date && (
+                            <p className={`mt-1 text-xs font-semibold ${isSettled ? "text-emerald-700" : "text-indigo-700"}`}>
+                              {isSettled
+                                ? `Settled (${formatShortDate(bill.remaining_payment_date)})`
+                                : `Remaining Due: ${formatShortDate(bill.remaining_payment_date)}`}
+                            </p>
+                          )}
                         </div>
-                        {bill.waiver_request ? (
-                          <div className="flex items-center justify-between pt-1 border-t border-red-200">
-                            <span className="text-slate-600">Waiver Status:</span>
-                            <span
-                              className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${waiverBadgeClass(
-                                bill.waiver_request.status
-                              )}`}
-                            >
-                              {bill.waiver_request.status}
-                            </span>
-                          </div>
-                        ) : null}
-                      </div>
-                    )}
-
-                    <div className="grid grid-cols-3 gap-2 rounded-2xl bg-slate-50 p-3 text-xs">
-                      <div>
-                        <p className="text-slate-500">{bill.payable_fine > 0 ? "Total (Incl. Fine)" : "Bill Amount"}</p>
-                        <p className="mt-1 font-bold text-slate-900">
-                          {money(Number(bill.total_amount || 0) + Number(bill.payable_fine || 0))}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-slate-500">Paid</p>
-                        <p className="mt-1 font-bold text-emerald-700">{money(bill.paid_amount)}</p>
-                      </div>
-                      <div>
-                        <p className="text-slate-500">{bill.payable_fine > 0 ? "Outstanding (Incl. Fine)" : "Balance"}</p>
-                        <p
-                          className={`mt-1 font-bold ${
-                            Number(bill.balance_amount) <= 0 && Number(bill.payable_fine || 0) <= 0
-                              ? "text-emerald-700"
-                              : "text-red-700"
+                        <span
+                          className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                            isSettled ? "bg-emerald-100 text-emerald-800" : statusClass(bill.bill_status)
                           }`}
                         >
-                          {money(Number(bill.balance_amount || 0) + Number(bill.payable_fine || 0))}
-                        </p>
+                          {isSettled ? "Paid" : bill.bill_status}
+                        </span>
                       </div>
-                    </div>
 
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void openBill(bill.id)}
-                        className="rounded-lg border border-indigo-200 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
-                      >
-                        View
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void openBill(bill.id, true)}
-                        className="rounded-lg border border-emerald-200 px-3 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-50"
-                      >
-                        Print
-                      </button>
-                      {bill.accrued_fine > 0 &&
-                        Number(bill.balance_amount) > 0 &&
-                        bill.waiver_request?.status !== "Pending" &&
-                        bill.waiver_request?.status !== "Approved" && (
-                          <button
-                            type="button"
-                            onClick={() => openWaiverModal(bill)}
-                            className="rounded-lg border border-purple-300 bg-purple-50 px-3 py-2 text-xs font-semibold text-purple-700 hover:bg-purple-100"
+                      {bill.accrued_fine > 0 && Number(bill.balance_amount) > 0 && (
+                        <div className="space-y-1 rounded-xl border border-red-200 bg-red-50/70 p-3 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-red-800">
+                              Late Fine ({bill.overdue_days}d @ Rs 300/day)
+                            </span>
+                            <span className="font-bold text-red-900">{money(bill.payable_fine)}</span>
+                          </div>
+                          {bill.waiver_request && (
+                            <div className="flex items-center justify-between border-t border-red-200 pt-1">
+                              <span className="text-slate-600">Waiver Status:</span>
+                              <span
+                                className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${waiverBadgeClass(
+                                  bill.waiver_request.status,
+                                )}`}
+                              >
+                                {bill.waiver_request.status}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-3 gap-2 rounded-2xl bg-slate-50 p-3 text-xs">
+                        <div>
+                          <p className="text-slate-500">Total</p>
+                          <p className="mt-1 font-bold text-slate-900">{money(totalWithFine)}</p>
+                        </div>
+                        <div>
+                          <p className="text-slate-500">Paid</p>
+                          <p className="mt-1 font-bold text-emerald-700">{money(bill.paid_amount)}</p>
+                        </div>
+                        <div>
+                          <p className="text-slate-500">Balance Due</p>
+                          <p className={`mt-1 font-bold ${outstandingWithFine <= 0 ? "text-emerald-700" : "text-red-700"}`}>
+                            {money(outstandingWithFine)}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => openBill(bill.id)}
+                          className="min-h-[40px] rounded-xl border border-indigo-200 bg-indigo-50/50 px-3 py-2 text-xs font-bold text-indigo-700 hover:bg-indigo-100"
+                        >
+                          View Details
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openBill(bill.id, true)}
+                          className="min-h-[40px] rounded-xl border border-emerald-200 bg-emerald-50/50 px-3 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
+                        >
+                          Print Voucher
+                        </button>
+                        {!isSettled && normalized(bill.bill_status) !== "cancelled" && (
+                          <Link
+                            href="/resident-portal/payments"
+                            className="col-span-2 inline-flex min-h-[40px] items-center justify-center rounded-xl bg-indigo-600 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-700"
                           >
-                            Request Fine Waiver
-                          </button>
+                            Pay This Bill
+                          </Link>
                         )}
-                    </div>
-                  </article>
-                ))
+                        {bill.accrued_fine > 0 &&
+                          Number(bill.balance_amount) > 0 &&
+                          bill.waiver_request?.status !== "Pending" &&
+                          bill.waiver_request?.status !== "Approved" && (
+                            <button
+                              type="button"
+                              onClick={() => openWaiverModal(bill)}
+                              className="col-span-2 min-h-[40px] rounded-xl border border-purple-300 bg-purple-50 px-3 py-2 text-xs font-bold text-purple-700 hover:bg-purple-100"
+                            >
+                              Request Fine Waiver
+                            </button>
+                          )}
+                      </div>
+                    </article>
+                  );
+                })
               )}
             </div>
 
-            {/* Desktop Bills Table */}
+            {/* Desktop Clean Table (Fits 1280px cleanly with zero horizontal cutoff) */}
             <div className="hidden overflow-x-auto md:block">
               <table className="min-w-full divide-y divide-slate-200 text-left">
                 <thead className="bg-slate-50">
                   <tr>
                     {[
-                      "Bill",
-                      "Month",
+                      "Bill & Month",
                       "Due Date",
                       "Rent",
-                      "Electricity",
-                      "AC",
-                      "Other",
-                      "Discount",
+                      "Utilities & Other",
                       "Late Fine",
                       "Total",
                       "Paid",
-                      "Outstanding",
+                      "Balance",
                       "Status",
                       "Actions",
                     ].map((heading) => (
                       <th
                         key={heading}
-                        className="px-4 py-3 text-xs font-bold uppercase tracking-wider text-slate-500"
+                        className="px-3.5 py-3 text-xs font-bold uppercase tracking-wider text-slate-500"
                       >
                         {heading}
                       </th>
@@ -775,13 +762,13 @@ export default function ResidentBillsPage() {
                 <tbody className="divide-y divide-slate-100">
                   {loading ? (
                     <tr>
-                      <td colSpan={14} className="px-5 py-12 text-center text-sm text-slate-500">
+                      <td colSpan={10} className="px-5 py-12 text-center text-sm text-slate-500">
                         Loading your bills...
                       </td>
                     </tr>
                   ) : filteredBills.length === 0 ? (
                     <tr>
-                      <td colSpan={14} className="px-5 py-12 text-center text-sm text-slate-500">
+                      <td colSpan={10} className="px-5 py-12 text-center text-sm text-slate-500">
                         No bills found.
                       </td>
                     </tr>
@@ -793,130 +780,134 @@ export default function ResidentBillsPage() {
                       const outstandingWithFine = roundMoney(
                         Number(bill.balance_amount || 0) + Number(bill.payable_fine || 0),
                       );
+                      const extrasNet = roundMoney(
+                        Number(bill.electricity_amount || 0) +
+                          Number(bill.ac_amount || 0) +
+                          Number(bill.other_amount || 0) -
+                          Number(bill.discount_amount || 0),
+                      );
+                      const isSettled = Number(bill.balance_amount) <= 0 && Number(bill.total_amount) > 0;
+
                       return (
-                      <tr key={bill.id} className="hover:bg-slate-50/70 transition">
-                        <td className="px-4 py-4 text-sm font-semibold">{bill.bill_number}</td>
-                        <td className="px-4 py-4 text-sm">{monthLabel(bill.billing_month)}</td>
-                        <td className="px-4 py-4 text-sm">
-                          <span className="font-medium text-slate-800">{bill.due_date}</span>
-                        </td>
-                        <td className="px-4 py-4 text-sm">{money(bill.rent_amount)}</td>
-                        <td className="px-4 py-4 text-sm">{money(bill.electricity_amount)}</td>
-                        <td className="px-4 py-4 text-sm">{money(bill.ac_amount)}</td>
-                        <td className="px-4 py-4 text-sm">
-                          <span>{money(bill.other_amount)}</span>
-                          {Number(bill.other_amount) > 0 && bill.notes && (
-                            <p
-                              className="mt-0.5 max-w-[160px] truncate text-[10px] text-slate-500"
-                              title={bill.notes}
-                            >
-                              {bill.notes}
+                        <tr key={bill.id} className="transition hover:bg-slate-50/70">
+                          <td className="px-3.5 py-3.5">
+                            <p className="text-sm font-bold text-slate-900">
+                              {formatReadableBillTitle(bill)}
                             </p>
-                          )}
-                        </td>
-                        <td className="px-4 py-4 text-sm">{money(bill.discount_amount)}</td>
-                        <td className="px-4 py-4 text-sm">
-                          {bill.accrued_fine > 0 && Number(bill.balance_amount) > 0 ? (
-                            <div className="flex flex-col gap-0.5">
-                              <span
-                                className={`font-bold ${
-                                  bill.payable_fine > 0 ? "text-red-600" : "text-emerald-700"
-                                }`}
-                              >
-                                {money(bill.payable_fine)}
-                              </span>
-                              <span className="text-[10px] text-slate-400">
-                                {bill.overdue_days}d @ Rs. 300
-                              </span>
-                              {bill.waiver_request && (
-                                <span
-                                  className={`inline-flex w-fit rounded-full border px-1.5 py-0.5 text-[9px] font-bold ${waiverBadgeClass(
-                                    bill.waiver_request.status
-                                  )}`}
-                                >
-                                  {bill.waiver_request.status === "Approved"
-                                    ? "✓ Waived"
-                                    : bill.waiver_request.status === "Partially Approved"
-                                    ? `Waived ${money(bill.waiver_request.waived_amount)}`
-                                    : bill.waiver_request.status}
-                                </span>
-                              )}
-                            </div>
-                          ) : (
-                            <span className="text-slate-400">—</span>
-                          )}
-                        </td>
-                        <td className="px-4 py-4 text-sm font-semibold">
-                          <div>
-                            <span>{money(totalWithFine)}</span>
-                            {bill.payable_fine > 0 && (
-                              <p className="text-[10px] font-normal text-slate-500">
-                                Bill {money(bill.total_amount)} + Fine {money(bill.payable_fine)}
+                            <p className="text-[11px] font-medium text-slate-500" title={bill.bill_number}>
+                              {formatShortBillRef(bill.bill_number)}
+                            </p>
+                          </td>
+                          <td className="whitespace-nowrap px-3.5 py-3.5 text-sm text-slate-700">
+                            {formatShortDate(bill.due_date)}
+                          </td>
+                          <td className="whitespace-nowrap px-3.5 py-3.5 text-sm text-slate-800">
+                            {money(bill.rent_amount)}
+                          </td>
+                          <td className="px-3.5 py-3.5 text-sm text-slate-800">
+                            <span>{money(extrasNet)}</span>
+                            {(Number(bill.electricity_amount) > 0 ||
+                              Number(bill.ac_amount) > 0 ||
+                              Number(bill.other_amount) > 0 ||
+                              Number(bill.discount_amount) > 0) && (
+                              <p className="text-[10px] text-slate-500">
+                                {[
+                                  Number(bill.electricity_amount) > 0 ? `Elec ${money(bill.electricity_amount)}` : "",
+                                  Number(bill.ac_amount) > 0 ? `AC ${money(bill.ac_amount)}` : "",
+                                  Number(bill.other_amount) > 0 ? `Other ${money(bill.other_amount)}` : "",
+                                  Number(bill.discount_amount) > 0 ? `Disc -${money(bill.discount_amount)}` : "",
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")}
                               </p>
                             )}
-                          </div>
-                        </td>
-                        <td className="px-4 py-4 text-sm text-emerald-700">{money(bill.paid_amount)}</td>
-                        <td className="px-4 py-4 text-sm font-semibold">
-                          {Number(bill.balance_amount) <= 0 && Number(bill.total_amount) > 0 ? (
-                            <span className="text-emerald-700">✓ Settled</span>
-                          ) : (
-                            <div>
-                              <span className="text-red-700">{money(outstandingWithFine)}</span>
-                              {bill.payable_fine > 0 && (
-                                <p className="text-[10px] font-normal text-slate-500">
-                                  Bill {money(bill.balance_amount)} + Fine {money(bill.payable_fine)}
-                                </p>
-                              )}
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-4 py-4">
-                          <span
-                            className={`rounded-full px-3 py-1 text-xs font-bold ${
-                              Number(bill.balance_amount) <= 0 && Number(bill.total_amount) > 0
-                                ? "bg-emerald-100 text-emerald-800"
-                                : statusClass(bill.bill_status)
-                            }`}
-                          >
-                            {Number(bill.balance_amount) <= 0 && Number(bill.total_amount) > 0
-                              ? "✓ Completely Paid"
-                              : bill.bill_status}
-                          </span>
-                        </td>
-                        <td className="px-4 py-4">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => void openBill(bill.id)}
-                              className="rounded-lg border border-indigo-200 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
-                            >
-                              View
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void openBill(bill.id, true)}
-                              className="rounded-lg border border-emerald-200 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50"
-                            >
-                              Print
-                            </button>
-                            {bill.accrued_fine > 0 &&
-                              Number(bill.balance_amount) > 0 &&
-                              bill.waiver_request?.status !== "Pending" &&
-                              bill.waiver_request?.status !== "Approved" && (
-                                <button
-                                  type="button"
-                                  onClick={() => openWaiverModal(bill)}
-                                  className="rounded-lg border border-purple-300 bg-purple-50 px-2.5 py-1.5 text-xs font-semibold text-purple-700 hover:bg-purple-100 transition whitespace-nowrap"
+                          </td>
+                          <td className="whitespace-nowrap px-3.5 py-3.5 text-sm">
+                            {bill.accrued_fine > 0 && Number(bill.balance_amount) > 0 ? (
+                              <div className="flex flex-col gap-0.5">
+                                <span
+                                  className={`font-bold ${
+                                    bill.payable_fine > 0 ? "text-red-600" : "text-emerald-700"
+                                  }`}
                                 >
-                                  Request Waiver
-                                </button>
-                              )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })
+                                  {money(bill.payable_fine)}
+                                </span>
+                                <span className="text-[10px] text-slate-400">
+                                  {bill.overdue_days}d @ Rs 300
+                                </span>
+                                {bill.waiver_request && (
+                                  <span
+                                    className={`inline-flex w-fit rounded-full border px-1.5 py-0.5 text-[9px] font-bold ${waiverBadgeClass(
+                                      bill.waiver_request.status,
+                                    )}`}
+                                  >
+                                    {bill.waiver_request.status === "Approved"
+                                      ? "✓ Waived"
+                                      : bill.waiver_request.status === "Partially Approved"
+                                        ? `Waived ${money(bill.waiver_request.waived_amount)}`
+                                        : bill.waiver_request.status}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap px-3.5 py-3.5 text-sm font-semibold text-slate-900">
+                            {money(totalWithFine)}
+                          </td>
+                          <td className="whitespace-nowrap px-3.5 py-3.5 text-sm text-emerald-700">
+                            {money(bill.paid_amount)}
+                          </td>
+                          <td className="whitespace-nowrap px-3.5 py-3.5 text-sm font-bold">
+                            {isSettled ? (
+                              <span className="text-emerald-700">✓ Settled</span>
+                            ) : (
+                              <span className="text-red-700">{money(outstandingWithFine)}</span>
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap px-3.5 py-3.5">
+                            <span
+                              className={`rounded-full px-2.5 py-1 text-xs font-bold ${
+                                isSettled ? "bg-emerald-100 text-emerald-800" : statusClass(bill.bill_status)
+                              }`}
+                            >
+                              {isSettled ? "Paid" : bill.bill_status}
+                            </span>
+                          </td>
+                          <td className="px-3.5 py-3.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => openBill(bill.id)}
+                                className="rounded-lg border border-indigo-200 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
+                              >
+                                View
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openBill(bill.id, true)}
+                                className="rounded-lg border border-emerald-200 px-2.5 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-50"
+                              >
+                                Print
+                              </button>
+                              {bill.accrued_fine > 0 &&
+                                Number(bill.balance_amount) > 0 &&
+                                bill.waiver_request?.status !== "Pending" &&
+                                bill.waiver_request?.status !== "Approved" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openWaiverModal(bill)}
+                                    className="whitespace-nowrap rounded-lg border border-purple-300 bg-purple-50 px-2.5 py-1 text-xs font-semibold text-purple-700 hover:bg-purple-100"
+                                  >
+                                    Request Waiver
+                                  </button>
+                                )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -924,222 +915,225 @@ export default function ResidentBillsPage() {
           </section>
         )}
 
+        {/* Collapsible Previous Admission Bills if any exist */}
+        {activeTab === "bills" && previousAdmissionBills.length > 0 && (
+          <details className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs print:hidden">
+            <summary className="cursor-pointer text-sm font-bold text-slate-700">
+              Previous Stay / Past Admission Bills ({previousAdmissionBills.length})
+            </summary>
+            <div className="mt-3 space-y-2">
+              {previousAdmissionBills.map((bill) => (
+                <div
+                  key={bill.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50 p-3 text-xs"
+                >
+                  <div>
+                    <p className="font-bold text-slate-800">{formatReadableBillTitle(bill)}</p>
+                    <p className="text-slate-500">
+                      {formatShortBillRef(bill.bill_number)} · Total {money(bill.total_amount)} · Paid{" "}
+                      {money(bill.paid_amount)}
+                    </p>
+                  </div>
+                  <span className={`rounded-full px-2.5 py-0.5 font-bold ${statusClass(bill.bill_status)}`}>
+                    {bill.bill_status}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
+
         {/* TAB 2: FINE WAIVER REQUESTS */}
         {activeTab === "waivers" && (
-          <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6 space-y-4">
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-slate-100 pb-4">
+          <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs sm:rounded-3xl sm:p-6">
+            <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <h2 className="text-xl font-bold text-slate-900">Fine Waiver Requests</h2>
+                <h2 className="text-lg font-bold text-slate-900 sm:text-xl">Fine Waiver Requests</h2>
                 <p className="text-xs text-slate-500">
-                  Track the status of your fine waiver requests reviewed by administration.
+                  Track fine waiver requests reviewed by hostel administration.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => void loadBills()}
-                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="min-h-[40px] rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
                 ↻ Refresh Status
               </button>
             </div>
 
             {waiverRequests.length === 0 ? (
-              <div className="py-12 text-center text-sm text-slate-500">
+              <div className="py-10 text-center text-sm text-slate-500">
                 You have not submitted any fine waiver requests yet. Overdue bills with an active fine
                 show a &ldquo;Request Waiver&rdquo; button.
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
-                  <thead className="bg-slate-50 text-xs font-bold uppercase tracking-wider text-slate-500">
-                    <tr>
-                      <th className="px-4 py-3">Bill Details</th>
-                      <th className="px-4 py-3">Accrued Fine</th>
-                      <th className="px-4 py-3">Requested</th>
-                      <th className="px-4 py-3">My Reason</th>
-                      <th className="px-4 py-3">Status</th>
-                      <th className="px-4 py-3">Admin Notes / Decision</th>
-                      <th className="px-4 py-3">Date</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {waiverRequests.map((req) => (
-                      <tr key={req.id} className="hover:bg-slate-50/70 transition">
-                        <td className="px-4 py-3.5 font-medium">
-                          <p className="text-slate-900 font-semibold">{req.bill_number || "Bill"}</p>
-                          <p className="text-xs text-slate-500">{monthLabel(req.billing_month || "")}</p>
-                        </td>
+              <>
+                <div className="space-y-3 md:hidden">
+                  {waiverRequests.map((req) => (
+                    <article key={req.id} className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="text-sm font-bold text-slate-900">
+                            {formatMonthYear(req.billing_month || "")}
+                          </p>
+                          <p className="text-slate-500">{formatShortBillRef(req.bill_number)}</p>
+                        </div>
+                        <span className={`rounded-full border px-2.5 py-0.5 font-bold ${waiverBadgeClass(req.status)}`}>
+                          {req.status}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 rounded-xl bg-white p-2.5">
+                        <div>
+                          <p className="text-slate-500">Fine Amount</p>
+                          <p className="font-bold text-red-700">{money(req.fine_amount)}</p>
+                        </div>
+                        <div>
+                          <p className="text-slate-500">Requested Waiver</p>
+                          <p className="font-bold text-indigo-700">{money(req.requested_amount)}</p>
+                        </div>
+                      </div>
+                      <p className="italic text-slate-700">&ldquo;{req.reason}&rdquo;</p>
+                      {req.admin_notes && (
+                        <p className="rounded-lg bg-white p-2 text-slate-700">
+                          <strong>Admin Note:</strong> {req.admin_notes}
+                        </p>
+                      )}
+                    </article>
+                  ))}
+                </div>
 
-                        <td className="px-4 py-3.5 font-semibold text-red-700">
-                          {money(req.fine_amount)}
-                        </td>
-
-                        <td className="px-4 py-3.5 font-semibold text-indigo-700">
-                          {money(req.requested_amount)}
-                        </td>
-
-                        <td className="px-4 py-3.5 max-w-xs text-xs text-slate-700 italic">
-                          &ldquo;{req.reason}&rdquo;
-                        </td>
-
-                        <td className="px-4 py-3.5">
-                          <span
-                            className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-bold ${waiverBadgeClass(
-                              req.status
-                            )}`}
-                          >
-                            {req.status}
-                          </span>
-                          {req.status === "Approved" && (
-                            <p className="mt-0.5 text-[11px] text-emerald-700 font-semibold">
-                              Waived {money(req.waived_amount)} (100%)
-                            </p>
-                          )}
-                          {req.status === "Partially Approved" && (
-                            <p className="mt-0.5 text-[11px] text-blue-700 font-semibold">
-                              Waived {money(req.waived_amount)}
-                            </p>
-                          )}
-                        </td>
-
-                        <td className="px-4 py-3.5 max-w-xs text-xs">
-                          {req.admin_notes ? (
-                            <p className="text-slate-800 font-medium">{req.admin_notes}</p>
-                          ) : req.status === "Pending" ? (
-                            <span className="text-slate-400 italic">Pending review</span>
-                          ) : (
-                            <span className="text-slate-400 italic">No notes provided</span>
-                          )}
-                          {req.reviewed_at && (
-                            <p className="text-[10px] text-slate-400 mt-0.5">
-                              Reviewed on {new Date(req.reviewed_at).toLocaleDateString("en-PK")}
-                            </p>
-                          )}
-                        </td>
-
-                        <td className="px-4 py-3.5 text-xs text-slate-500 whitespace-nowrap">
-                          {new Date(req.created_at).toLocaleDateString("en-PK")}
-                        </td>
+                <div className="hidden overflow-x-auto md:block">
+                  <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
+                    <thead className="bg-slate-50 text-xs font-bold uppercase tracking-wider text-slate-500">
+                      <tr>
+                        <th className="px-4 py-3">Bill</th>
+                        <th className="px-4 py-3">Fine</th>
+                        <th className="px-4 py-3">Requested</th>
+                        <th className="px-4 py-3">My Reason</th>
+                        <th className="px-4 py-3">Status</th>
+                        <th className="px-4 py-3">Admin Notes</th>
+                        <th className="px-4 py-3">Date</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {waiverRequests.map((req) => (
+                        <tr key={req.id} className="transition hover:bg-slate-50/70">
+                          <td className="px-4 py-3.5 font-medium">
+                            <p className="font-semibold text-slate-900">
+                              {formatMonthYear(req.billing_month || "")}
+                            </p>
+                            <p className="text-xs text-slate-500">{formatShortBillRef(req.bill_number)}</p>
+                          </td>
+                          <td className="px-4 py-3.5 font-semibold text-red-700">{money(req.fine_amount)}</td>
+                          <td className="px-4 py-3.5 font-semibold text-indigo-700">{money(req.requested_amount)}</td>
+                          <td className="max-w-xs px-4 py-3.5 text-xs italic text-slate-700">
+                            &ldquo;{req.reason}&rdquo;
+                          </td>
+                          <td className="px-4 py-3.5">
+                            <span className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-bold ${waiverBadgeClass(req.status)}`}>
+                              {req.status}
+                            </span>
+                          </td>
+                          <td className="max-w-xs px-4 py-3.5 text-xs text-slate-700">
+                            {req.admin_notes || (req.status === "Pending" ? "Pending review" : "No notes")}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3.5 text-xs text-slate-500">
+                            {formatShortDate(req.created_at)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </section>
         )}
 
-        {/* Selected Bill Voucher Modal */}
+        {/* Selected Bill Voucher Detail */}
         {selectedBill && (
-          <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6 print:border-0 print:shadow-none">
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:rounded-3xl sm:p-6 print:border-0 print:shadow-none">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
-                <p className="text-sm font-semibold uppercase tracking-wider text-indigo-600">
-                  University Girls Hostel Bill
+                <p className="text-xs font-bold uppercase tracking-wider text-indigo-600">
+                  University Girls Hostel Voucher
                 </p>
-                <h2 className="mt-2 text-xl font-bold sm:text-2xl">{selectedBill.bill_number}</h2>
-                <p className="mt-1 text-sm text-slate-500">
-                  {monthLabel(selectedBill.billing_month)} · Due {selectedBill.due_date}
+                <h2 className="mt-1 text-xl font-bold sm:text-2xl">
+                  {formatReadableBillTitle(selectedBill)}
+                </h2>
+                <p className="mt-1 text-xs text-slate-500 sm:text-sm">
+                  Ref: {selectedBill.bill_number} · Due {formatShortDate(selectedBill.due_date)}
                 </p>
               </div>
               <div className="flex items-center gap-2 print:hidden">
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-700 hover:bg-emerald-100"
+                  className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
                 >
                   Print Voucher
                 </button>
                 <button
                   type="button"
                   onClick={() => setSelectedBill(null)}
-                  className="rounded-lg border px-3 py-2 text-sm"
+                  className="rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700"
                 >
                   Close
                 </button>
               </div>
             </div>
-            <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+
+            <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
               {[
                 ["Monthly Rent", selectedBill.rent_amount],
                 ["Electricity", selectedBill.electricity_amount],
                 ["AC Charges", selectedBill.ac_amount],
                 ["Other Charges", selectedBill.other_amount],
                 ["Discount", -selectedBill.discount_amount],
-                ...(selectedBill.accrued_fine > 0
-                  ? [
-                      [
-                        `Late Fine (${selectedBill.overdue_days}d @ Rs. 300)`,
-                        selectedBill.payable_fine,
-                      ],
-                    ]
-                  : [["Late Fine", 0]]),
+                [
+                  selectedBill.accrued_fine > 0
+                    ? `Late Fine (${selectedBill.overdue_days}d @ Rs 300)`
+                    : "Late Fine",
+                  selectedBill.payable_fine,
+                ],
                 [
                   selectedBill.payable_fine > 0 ? "Total (Incl. Fine)" : "Total",
-                  roundMoney(
-                    Number(selectedBill.total_amount || 0) +
-                      Number(selectedBill.payable_fine || 0),
-                  ),
+                  roundMoney(Number(selectedBill.total_amount || 0) + Number(selectedBill.payable_fine || 0)),
                 ],
                 ["Verified Paid", selectedBill.paid_amount],
                 [
-                  selectedBill.payable_fine > 0
-                    ? "Outstanding (Incl. Fine)"
-                    : "Outstanding",
-                  roundMoney(
-                    Number(selectedBill.balance_amount || 0) +
-                      Number(selectedBill.payable_fine || 0),
-                  ),
+                  selectedBill.payable_fine > 0 ? "Balance (Incl. Fine)" : "Balance Due",
+                  roundMoney(Number(selectedBill.balance_amount || 0) + Number(selectedBill.payable_fine || 0)),
                 ],
               ].map(([label, value]) => {
                 const isFineOrOutstanding =
-                  String(label).startsWith("Late Fine") ||
-                  String(label).startsWith("Outstanding");
+                  String(label).startsWith("Late Fine") || String(label).startsWith("Balance");
                 const numericVal = Number(value || 0);
                 return (
                   <article
                     key={String(label)}
-                    className={`rounded-2xl p-4 ${
+                    className={`rounded-2xl p-3.5 ${
                       isFineOrOutstanding && numericVal > 0
                         ? "border border-red-200 bg-red-50/70"
                         : "bg-slate-50"
                     }`}
                   >
-                    <p className="text-xs font-semibold uppercase text-slate-500">{label}</p>
-                    <p
-                      className={`mt-2 font-bold ${
-                        isFineOrOutstanding && numericVal > 0 ? "text-red-700" : ""
-                      }`}
-                    >
+                    <p className="text-[11px] font-semibold uppercase text-slate-500">{label}</p>
+                    <p className={`mt-1.5 font-bold ${isFineOrOutstanding && numericVal > 0 ? "text-red-700" : ""}`}>
                       {money(value)}
                     </p>
                   </article>
                 );
               })}
             </div>
-            {selectedBill.accrued_fine > 0 && Number(selectedBill.balance_amount) > 0 && (
-              <div className="mt-4 rounded-2xl border border-red-200 bg-red-50/70 p-4 text-sm text-red-900">
-                <p className="font-bold">
-                  Late Fine Breakdown: {selectedBill.overdue_days} overdue day
-                  {selectedBill.overdue_days === 1 ? "" : "s"} × Rs. 300/day ={" "}
-                  {money(selectedBill.accrued_fine)}
-                  {selectedBill.waiver_request?.status === "Approved"
-                    ? " (100% Waived)"
-                    : selectedBill.waiver_request?.status === "Partially Approved"
-                    ? ` − Waived ${money(selectedBill.waiver_request.waived_amount)} = Payable ${money(selectedBill.payable_fine)}`
-                    : ""}
-                </p>
-              </div>
-            )}
-            <p className="mt-5 text-sm font-semibold">Status: {selectedBill.bill_status}</p>
+
             {selectedBill.notes && (
               <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50/70 p-4 text-sm text-amber-950">
                 <p className="text-xs font-bold uppercase tracking-wider text-amber-800">
                   Charge Description / Notes
                 </p>
-                <p className="mt-1 whitespace-pre-line text-sm text-slate-800">
-                  {selectedBill.notes}
-                </p>
+                <p className="mt-1 whitespace-pre-line text-sm text-slate-800">{selectedBill.notes}</p>
               </div>
             )}
           </section>
@@ -1147,21 +1141,20 @@ export default function ResidentBillsPage() {
 
         {/* Waiver Request Modal */}
         {requestingWaiverBill && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs">
-            <div className="w-full max-w-lg rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl space-y-5 animate-in fade-in duration-150">
+          <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 backdrop-blur-xs sm:items-center sm:p-4">
+            <div className="max-h-[92vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-5 shadow-2xl sm:rounded-3xl sm:p-6">
               <div className="flex items-start justify-between border-b border-slate-100 pb-3">
                 <div>
                   <h3 className="text-lg font-bold text-slate-900">Request Fine Waiver</h3>
                   <p className="text-xs text-slate-500">
-                    Bill <span className="font-semibold text-slate-700">{requestingWaiverBill.bill_number}</span> ·{" "}
-                    {monthLabel(requestingWaiverBill.billing_month)}
+                    {formatReadableBillTitle(requestingWaiverBill)} · {formatShortBillRef(requestingWaiverBill.bill_number)}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={closeWaiverModal}
                   disabled={submittingWaiver}
-                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition"
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-slate-500 hover:bg-slate-200"
                 >
                   ✕
                 </button>
@@ -1173,19 +1166,14 @@ export default function ResidentBillsPage() {
                 </div>
               )}
 
-              {/* Fine Details */}
-              <div className="rounded-2xl bg-slate-50 p-4 border border-slate-200 text-xs space-y-2">
+              <div className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-xs">
                 <div className="flex justify-between">
                   <span className="text-slate-500">Due Date:</span>
-                  <span className="font-semibold text-slate-800">{requestingWaiverBill.due_date}</span>
+                  <span className="font-semibold text-slate-800">{formatShortDate(requestingWaiverBill.due_date)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">Overdue Days:</span>
                   <span className="font-bold text-slate-800">{requestingWaiverBill.overdue_days} days</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Daily Late Fine Rate:</span>
-                  <span className="font-semibold text-slate-800">Rs. 300 / day</span>
                 </div>
                 <div className="flex justify-between border-t border-slate-200 pt-2 text-sm">
                   <span className="font-bold text-slate-700">Total Accrued Fine:</span>
@@ -1194,46 +1182,44 @@ export default function ResidentBillsPage() {
               </div>
 
               <form onSubmit={handleSubmitWaiver} className="space-y-4">
-                {/* Waiver Type Selection */}
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                     Waiver Request Type
                   </label>
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
                       onClick={() => setWaiverType("FULL")}
-                      className={`rounded-xl border p-3 text-left transition ${
+                      className={`min-h-[54px] rounded-xl border p-3 text-left transition ${
                         waiverType === "FULL"
-                          ? "border-indigo-600 bg-indigo-50/50 text-indigo-900 font-bold ring-2 ring-indigo-200"
-                          : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                          ? "border-indigo-600 bg-indigo-50/60 font-bold text-indigo-900 ring-2 ring-indigo-200"
+                          : "border-slate-200 bg-white text-slate-700"
                       }`}
                     >
                       <p className="text-xs font-bold">Full Waiver (100%)</p>
                       <p className="mt-0.5 text-[11px] text-slate-500">
-                        Waive all {money(requestingWaiverBill.accrued_fine)}
+                        All {money(requestingWaiverBill.accrued_fine)}
                       </p>
                     </button>
                     <button
                       type="button"
                       onClick={() => setWaiverType("PARTIAL")}
-                      className={`rounded-xl border p-3 text-left transition ${
+                      className={`min-h-[54px] rounded-xl border p-3 text-left transition ${
                         waiverType === "PARTIAL"
-                          ? "border-indigo-600 bg-indigo-50/50 text-indigo-900 font-bold ring-2 ring-indigo-200"
-                          : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                          ? "border-indigo-600 bg-indigo-50/60 font-bold text-indigo-900 ring-2 ring-indigo-200"
+                          : "border-slate-200 bg-white text-slate-700"
                       }`}
                     >
                       <p className="text-xs font-bold">Partial Waiver</p>
-                      <p className="mt-0.5 text-[11px] text-slate-500">Specify custom amount</p>
+                      <p className="mt-0.5 text-[11px] text-slate-500">Custom amount</p>
                     </button>
                   </div>
                 </div>
 
-                {/* Partial Amount Input */}
                 {waiverType === "PARTIAL" && (
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Requested Waiver Amount (PKR) <span className="text-red-500">*</span>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Requested Waiver Amount (PKR) *
                     </label>
                     <input
                       type="number"
@@ -1243,49 +1229,38 @@ export default function ResidentBillsPage() {
                       step="1"
                       value={partialAmount}
                       onChange={(e) => setPartialAmount(e.target.value)}
-                      placeholder="e.g. 600"
                       className={inputClass}
                     />
-                    {Number(partialAmount) > 0 && (
-                      <p className="mt-1 text-xs text-slate-500">
-                        Remaining fine you would pay:{" "}
-                        <span className="font-semibold text-slate-800">
-                          {money(Math.max(0, requestingWaiverBill.accrued_fine - Number(partialAmount)))}
-                        </span>
-                      </p>
-                    )}
                   </div>
                 )}
 
-                {/* Reason Textarea */}
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Reason / Explanation for Delay <span className="text-red-500">*</span>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Reason for Late Payment *
                   </label>
                   <textarea
                     required
                     rows={3}
                     value={waiverReason}
                     onChange={(e) => setWaiverReason(e.target.value)}
-                    placeholder="Please explain the reason for the payment delay (e.g., medical emergency, bank transfer issue, family situation)..."
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100 resize-none"
+                    placeholder="Please explain why payment was delayed..."
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100"
                   />
                 </div>
 
-                {/* Modal Action Buttons */}
-                <div className="flex justify-end gap-2.5 pt-2 border-t border-slate-100">
+                <div className="flex flex-col-reverse gap-2 border-t border-slate-100 pt-3 sm:flex-row sm:justify-end">
                   <button
                     type="button"
                     onClick={closeWaiverModal}
                     disabled={submittingWaiver}
-                    className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
+                    className="min-h-[42px] rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={submittingWaiver}
-                    className="rounded-xl bg-purple-600 px-5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-purple-700 transition disabled:opacity-50"
+                    className="min-h-[42px] rounded-xl bg-purple-600 px-5 py-2 text-xs font-bold text-white shadow-xs hover:bg-purple-700 disabled:opacity-50"
                   >
                     {submittingWaiver ? "Submitting..." : "Submit Waiver Request"}
                   </button>

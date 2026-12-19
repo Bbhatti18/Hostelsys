@@ -3,12 +3,11 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import ResidentPageHeader from "@/components/layout/ResidentPageHeader";
 import { supabase } from "@/lib/supabase";
 import { resolveAuthenticatedResident } from "@/lib/residentPortalAuth";
-import { normalizeBedLabel } from "@/lib/bedLabels";
 import { inspectionPhotoUrl } from "@/lib/inspectionStorage";
-
-type Row = Record<string, unknown>;
+import { formatBedDisplay, formatMoneyPKR, formatShortDate } from "@/lib/residentPortalLabels";
 
 type ResidentInspection = {
   id: string;
@@ -42,11 +41,8 @@ type LegacyInspection = {
   id: string;
   inspection_date: string;
   damage_notes: string | null;
-  before_photo: string | null;
-  after_photo: string | null;
 };
 
-const text = (value: unknown) => (value == null ? "" : String(value));
 const photos = (input: unknown) =>
   (Array.isArray(input)
     ? input.filter((item): item is string => typeof item === "string" && item.length > 0)
@@ -55,11 +51,7 @@ const photos = (input: unknown) =>
 const unique = (values: string[]) => Array.from(new Set(values));
 
 function money(value: unknown) {
-  return new Intl.NumberFormat("en-PK", {
-    style: "currency",
-    currency: "PKR",
-    maximumFractionDigits: 0,
-  }).format(Number(value || 0));
+  return formatMoneyPKR(value);
 }
 
 function statusBadgeClass(status: string | null) {
@@ -89,18 +81,17 @@ export default function ResidentInspectionsPage() {
         return;
       }
 
-      // Query room_inspections using valid columns only
       const [currentResult, legacyResult, roomsResult, bedsResult] = await Promise.all([
         supabase
           .from("room_inspections")
           .select(
-            "id,inspection_number,inspection_date,inspection_type,inspector_name,room_id,bed_id,cleanliness,electrical_status,plumbing_status,furniture_condition,wall_floor_status,overall_status,notes,damage_found,damage_description,estimated_damage_cost,actual_damage_cost,status,before_photos,after_photos,photos,created_at"
+            "id,inspection_number,inspection_date,inspection_type,inspector_name,room_id,bed_id,cleanliness,electrical_status,plumbing_status,furniture_condition,wall_floor_status,overall_status,notes,damage_found,damage_description,estimated_damage_cost,actual_damage_cost,status,before_photos,after_photos,photos,created_at",
           )
           .eq("resident_id", auth.resident.id)
           .order("inspection_date", { ascending: false }),
         supabase
           .from("inspections")
-          .select("id,inspection_date,damage_notes,before_photo,after_photo")
+          .select("id,inspection_date,damage_notes")
           .eq("resident_id", auth.resident.id)
           .order("inspection_date", { ascending: false }),
         supabase.from("rooms").select("id,room_number"),
@@ -108,7 +99,6 @@ export default function ResidentInspectionsPage() {
       ]);
 
       if (currentResult.error) {
-        console.error("Inspections load error:", currentResult.error);
         setError("Your inspection records could not be loaded. Please refresh and try again.");
         setLoading(false);
         return;
@@ -120,13 +110,12 @@ export default function ResidentInspectionsPage() {
       const enriched: ResidentInspection[] = (currentResult.data ?? []).map((item) => ({
         ...item,
         room_number: item.room_id ? roomMap.get(item.room_id) || "—" : "—",
-        bed_number: item.bed_id ? normalizeBedLabel(bedMap.get(item.bed_id) || "") : "—",
+        bed_number: item.bed_id ? formatBedDisplay(bedMap.get(item.bed_id) || "") : "—",
       }));
 
       setInspections(enriched);
       setLegacy((legacyResult.data ?? []) as LegacyInspection[]);
-    } catch (err) {
-      console.error("Unexpected error:", err);
+    } catch {
       setError("Failed to load inspection history.");
     } finally {
       setLoading(false);
@@ -140,66 +129,37 @@ export default function ResidentInspectionsPage() {
   const modalGalleries = useMemo(() => {
     if (!selectedInspection) return [];
     return [
-      {
-        title: "Before / Check-in Photos",
-        urls: unique(photos(selectedInspection.before_photos)),
-      },
-      {
-        title: "After / Check-out Photos",
-        urls: unique(photos(selectedInspection.after_photos)),
-      },
-      {
-        title: "Damage & Inspection Evidence",
-        urls: unique(photos(selectedInspection.photos)),
-      },
+      { title: "Before / Check-in Photos", urls: unique(photos(selectedInspection.before_photos)) },
+      { title: "After / Check-out Photos", urls: unique(photos(selectedInspection.after_photos)) },
+      { title: "Damage & Inspection Evidence", urls: unique(photos(selectedInspection.photos)) },
     ];
   }, [selectedInspection]);
 
   return (
     <main className="min-h-screen bg-slate-50 p-4 sm:p-6 lg:p-8">
-      <div className="mx-auto max-w-5xl space-y-6">
-        {/* Header */}
-        <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:flex sm:items-center sm:justify-between">
-          <div>
-            <p className="text-sm font-semibold uppercase tracking-[0.2em] text-indigo-600">
-              University Girls Hostel Resident Portal
-            </p>
-            <h1 className="mt-2 text-3xl font-bold text-slate-900">My Inspections</h1>
-            <p className="mt-1 text-sm text-slate-500">
-              View your room inspection reports, condition findings, and damage assessments.
-            </p>
-          </div>
-          <div className="mt-4 sm:mt-0">
-            <Link
-              href="/resident-portal"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50"
-            >
-              ← Back to Portal
-            </Link>
-          </div>
-        </section>
+      <div className="mx-auto max-w-5xl space-y-5">
+        <ResidentPageHeader
+          title="Room Inspections"
+          description="View room condition checks, inspector notes, and any damage reports."
+        />
 
         {error && (
-          <section className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-800 shadow-sm">
+          <section className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-800 shadow-2xs">
             ⚠️ {error}
           </section>
         )}
 
         {loading ? (
-          <section className="rounded-3xl border border-slate-200 bg-white p-12 text-center text-slate-500 shadow-sm">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600 text-xl font-bold">
-              📋
-            </div>
-            <p className="mt-4 font-semibold text-slate-700">Loading your inspections...</p>
-          </section>
+          <div className="space-y-3">
+            {[1, 2].map((k) => (
+              <div key={k} className="h-32 animate-pulse rounded-2xl border border-slate-200 bg-white" />
+            ))}
+          </div>
         ) : inspections.length + legacy.length === 0 ? (
-          <section className="rounded-3xl border border-slate-200 bg-white p-12 text-center shadow-sm">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-500 text-xl font-bold">
-              📋
-            </div>
-            <h3 className="mt-4 font-bold text-slate-800 text-lg">No Inspection Records Found</h3>
+          <section className="rounded-2xl border border-slate-200 bg-white p-10 text-center shadow-2xs sm:rounded-3xl">
+            <h3 className="text-lg font-bold text-slate-800">No Inspection Records Found</h3>
             <p className="mt-1 text-sm text-slate-500">
-              Your room has not had any inspection reports recorded yet.
+              Your room does not have any inspection reports recorded yet.
             </p>
           </section>
         ) : (
@@ -214,18 +174,18 @@ export default function ResidentInspectionsPage() {
               return (
                 <article
                   key={item.id}
-                  className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm transition hover:border-slate-300"
+                  className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs sm:rounded-3xl sm:p-6"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
                     <div>
                       <p className="font-mono text-xs font-bold uppercase tracking-wider text-indigo-600">
-                        {item.inspection_number || "INS-RECORD"}
+                        {item.inspection_number || "Inspection Report"}
                       </p>
-                      <h2 className="mt-1 text-xl font-bold text-slate-900">
+                      <h2 className="mt-1 text-lg font-bold text-slate-900 sm:text-xl">
                         {item.inspection_type || "Room Inspection"}
                       </h2>
                       <p className="mt-1 text-xs text-slate-500">
-                        Date: <strong>{item.inspection_date.slice(0, 10)}</strong> · Room:{" "}
+                        Date: <strong>{formatShortDate(item.inspection_date)}</strong> · Room:{" "}
                         <strong>{item.room_number || "—"}</strong> · Bed:{" "}
                         <strong>{item.bed_number || "—"}</strong>
                       </p>
@@ -233,8 +193,8 @@ export default function ResidentInspectionsPage() {
 
                     <div className="flex flex-wrap items-center gap-2">
                       <span
-                        className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-bold border ${statusBadgeClass(
-                          item.status
+                        className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-bold ${statusBadgeClass(
+                          item.status,
                         )}`}
                       >
                         {item.status || "Completed"}
@@ -243,22 +203,21 @@ export default function ResidentInspectionsPage() {
                       <button
                         type="button"
                         onClick={() => setSelectedInspection(item)}
-                        className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-indigo-700"
+                        className="min-h-[38px] rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-indigo-700"
                       >
-                        View Full Report
+                        View Report
                       </button>
 
                       <Link
                         href={`/resident-portal/inspections/${item.id}`}
-                        className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        className="inline-flex min-h-[38px] items-center rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                       >
-                        Print / Share
+                        Print
                       </Link>
                     </div>
                   </div>
 
-                  {/* Condition Summary */}
-                  <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+                  <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
                     <ScoreCard label="Overall" value={item.overall_status || "Good"} />
                     <ScoreCard label="Cleanliness" value={item.cleanliness || "Good"} />
                     <ScoreCard label="Electrical" value={item.electrical_status || "Good"} />
@@ -267,48 +226,41 @@ export default function ResidentInspectionsPage() {
                     <ScoreCard label="Wall & Floor" value={item.wall_floor_status || "Good"} />
                   </div>
 
-                  {/* Damage Alert if any */}
                   {Boolean(item.damage_found) && (
                     <div className="mt-4 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
-                      <div className="flex items-start gap-2">
-                        <span className="font-bold">⚠️ Damage Noted:</span>
-                        <span>{item.damage_description || "Damage detected during inspection."}</span>
-                      </div>
+                      <p className="font-bold">⚠️ Damage Noted: {item.damage_description || "Damage detected during inspection."}</p>
                       {(Number(item.estimated_damage_cost || 0) > 0 || Number(item.actual_damage_cost || 0) > 0) && (
-                        <div className="mt-2 text-xs font-semibold">
-                          Estimated Cost: {money(item.estimated_damage_cost)} · Actual Cost:{" "}
-                          {money(item.actual_damage_cost)}
+                        <div className="mt-1.5 text-xs font-semibold">
+                          Estimated Cost: {money(item.estimated_damage_cost)} · Actual Cost: {money(item.actual_damage_cost)}
                         </div>
                       )}
                     </div>
                   )}
 
-                  {/* Notes */}
                   {item.notes && (
-                    <p className="mt-4 text-xs text-slate-600 bg-slate-50 p-3.5 rounded-xl border border-slate-100">
+                    <p className="mt-4 rounded-xl border border-slate-100 bg-slate-50 p-3 text-xs text-slate-600">
                       <strong>Inspector Notes:</strong> {item.notes}
                     </p>
                   )}
 
-                  {/* Photos preview */}
                   {allPhotos.length > 0 && (
-                    <div className="mt-5 border-t border-slate-100 pt-4">
-                      <p className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
-                        Inspection Evidence Photos ({allPhotos.length})
+                    <div className="mt-4 border-t border-slate-100 pt-4">
+                      <p className="mb-2.5 text-xs font-bold uppercase tracking-wider text-slate-500">
+                        Photos ({allPhotos.length})
                       </p>
-                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                         {allPhotos.slice(0, 4).map((url, index) => (
                           <a
                             key={`${url}-${index}`}
                             href={url}
                             target="_blank"
                             rel="noreferrer"
-                            className="overflow-hidden rounded-xl border border-slate-200 group"
+                            className="overflow-hidden rounded-xl border border-slate-200"
                           >
                             <img
                               src={url}
                               alt={`Inspection Evidence ${index + 1}`}
-                              className="h-28 w-full object-cover transition group-hover:scale-105"
+                              className="h-24 w-full object-cover"
                             />
                           </a>
                         ))}
@@ -322,11 +274,11 @@ export default function ResidentInspectionsPage() {
             {legacy.map((item) => (
               <article
                 key={`legacy-${item.id}`}
-                className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm"
+                className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs"
               >
                 <p className="text-xs font-bold uppercase text-slate-500">Historical Inspection</p>
-                <h2 className="mt-1 text-lg font-bold text-slate-900">{item.inspection_date.slice(0, 10)}</h2>
-                <p className="mt-2 text-sm text-slate-600">
+                <h2 className="mt-1 text-base font-bold text-slate-900">{formatShortDate(item.inspection_date)}</h2>
+                <p className="mt-1.5 text-sm text-slate-600">
                   {item.damage_notes || "No damage notes recorded."}
                 </p>
               </article>
@@ -334,17 +286,15 @@ export default function ResidentInspectionsPage() {
           </section>
         )}
 
-        {/* Detailed Inspection Report Modal */}
         {selectedInspection && (
-          <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/60 p-3 backdrop-blur-sm sm:items-center sm:p-4">
-            <div className="my-4 w-full max-w-3xl rounded-3xl border border-slate-200 bg-white p-4 shadow-2xl sm:my-8 sm:p-8">
-              {/* Modal Header */}
+          <div className="fixed inset-0 z-50 flex items-end justify-center overflow-y-auto bg-slate-900/60 p-0 backdrop-blur-sm sm:items-center sm:p-4">
+            <div className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-5 shadow-2xl sm:rounded-3xl sm:p-7">
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4">
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-widest text-indigo-600">
                     Official Inspection Report
                   </p>
-                  <h2 className="mt-0.5 text-xl font-bold text-slate-900 sm:text-2xl">
+                  <h2 className="mt-0.5 text-xl font-bold text-slate-900">
                     {selectedInspection.inspection_number || "Room Inspection Report"}
                   </h2>
                 </div>
@@ -352,118 +302,91 @@ export default function ResidentInspectionsPage() {
                   <button
                     type="button"
                     onClick={() => window.print()}
-                    className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 sm:px-4"
+                    className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                   >
-                    Print Report
+                    Print
                   </button>
                   <button
                     type="button"
                     onClick={() => setSelectedInspection(null)}
-                    className="rounded-xl p-2 text-slate-400 transition hover:bg-slate-100"
+                    className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-slate-500 hover:bg-slate-200"
                   >
                     ✕
                   </button>
                 </div>
               </div>
 
-              {/* Modal Body */}
-              <div className="mt-6 space-y-6">
-                {/* Meta details */}
-                <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 rounded-2xl bg-slate-50 p-4 border border-slate-100 text-xs">
+              <div className="mt-5 space-y-5">
+                <div className="grid grid-cols-2 gap-3 rounded-2xl border border-slate-100 bg-slate-50 p-4 text-xs sm:grid-cols-4">
                   <div>
-                    <span className="text-slate-500 uppercase font-bold">Inspection Type</span>
-                    <p className="mt-1 font-bold text-slate-900 text-sm">{selectedInspection.inspection_type || "—"}</p>
+                    <span className="font-bold uppercase text-slate-500">Type</span>
+                    <p className="mt-1 text-sm font-bold text-slate-900">{selectedInspection.inspection_type || "—"}</p>
                   </div>
                   <div>
-                    <span className="text-slate-500 uppercase font-bold">Inspection Date</span>
-                    <p className="mt-1 font-bold text-slate-900 text-sm">{selectedInspection.inspection_date.slice(0, 10)}</p>
+                    <span className="font-bold uppercase text-slate-500">Date</span>
+                    <p className="mt-1 text-sm font-bold text-slate-900">{formatShortDate(selectedInspection.inspection_date)}</p>
                   </div>
                   <div>
-                    <span className="text-slate-500 uppercase font-bold">Room & Bed</span>
-                    <p className="mt-1 font-bold text-slate-900 text-sm">
+                    <span className="font-bold uppercase text-slate-500">Room &amp; Bed</span>
+                    <p className="mt-1 text-sm font-bold text-slate-900">
                       Room {selectedInspection.room_number || "—"} ({selectedInspection.bed_number || "—"})
                     </p>
                   </div>
                   <div>
-                    <span className="text-slate-500 uppercase font-bold">Inspector</span>
-                    <p className="mt-1 font-bold text-slate-900 text-sm">{selectedInspection.inspector_name || "Hostel Staff"}</p>
+                    <span className="font-bold uppercase text-slate-500">Inspector</span>
+                    <p className="mt-1 text-sm font-bold text-slate-900">{selectedInspection.inspector_name || "Hostel Staff"}</p>
                   </div>
                 </div>
 
-                {/* Score conditions */}
-                <div>
-                  <h3 className="text-sm font-bold uppercase tracking-wider text-slate-700 mb-3">
-                    Condition Ratings & Checks
-                  </h3>
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                    <ScoreCard label="Overall Condition" value={selectedInspection.overall_status || "Good"} />
-                    <ScoreCard label="Cleanliness" value={selectedInspection.cleanliness || "Good"} />
-                    <ScoreCard label="Electrical Fixtures" value={selectedInspection.electrical_status || "Good"} />
-                    <ScoreCard label="Plumbing & Water" value={selectedInspection.plumbing_status || "Good"} />
-                    <ScoreCard label="Furniture Condition" value={selectedInspection.furniture_condition || "Good"} />
-                    <ScoreCard label="Walls & Flooring" value={selectedInspection.wall_floor_status || "Good"} />
-                  </div>
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                  <ScoreCard label="Overall Condition" value={selectedInspection.overall_status || "Good"} />
+                  <ScoreCard label="Cleanliness" value={selectedInspection.cleanliness || "Good"} />
+                  <ScoreCard label="Electrical" value={selectedInspection.electrical_status || "Good"} />
+                  <ScoreCard label="Plumbing & Water" value={selectedInspection.plumbing_status || "Good"} />
+                  <ScoreCard label="Furniture" value={selectedInspection.furniture_condition || "Good"} />
+                  <ScoreCard label="Walls & Floor" value={selectedInspection.wall_floor_status || "Good"} />
                 </div>
 
-                {/* Damage assessment */}
-                <div>
-                  <h3 className="text-sm font-bold uppercase tracking-wider text-slate-700 mb-2">
-                    Damage Assessment
-                  </h3>
-                  <div
-                    className={`rounded-2xl border p-4 text-sm ${
-                      selectedInspection.damage_found
-                        ? "border-red-200 bg-red-50 text-red-800"
-                        : "border-emerald-200 bg-emerald-50 text-emerald-800"
-                    }`}
-                  >
-                    <p className="font-bold">
-                      {selectedInspection.damage_found ? "⚠️ Damage Detected" : "✓ No Damage Found"}
-                    </p>
-                    {selectedInspection.damage_found && (
-                      <>
-                        <p className="mt-1.5 text-xs text-red-700 leading-relaxed">
-                          {selectedInspection.damage_description || "No specific damage description recorded."}
-                        </p>
-                        <div className="mt-3 flex flex-wrap gap-3 text-xs font-bold">
-                          <span>Estimated Cost: {money(selectedInspection.estimated_damage_cost)}</span>
-                          <span>Actual Cost: {money(selectedInspection.actual_damage_cost)}</span>
-                        </div>
-                      </>
-                    )}
-                  </div>
+                <div
+                  className={`rounded-2xl border p-4 text-sm ${
+                    selectedInspection.damage_found
+                      ? "border-red-200 bg-red-50 text-red-800"
+                      : "border-emerald-200 bg-emerald-50 text-emerald-800"
+                  }`}
+                >
+                  <p className="font-bold">
+                    {selectedInspection.damage_found ? "⚠️ Damage Detected" : "✓ No Damage Found"}
+                  </p>
+                  {selectedInspection.damage_found && (
+                    <>
+                      <p className="mt-1 text-xs leading-relaxed text-red-700">
+                        {selectedInspection.damage_description || "No specific damage description recorded."}
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-3 text-xs font-bold">
+                        <span>Estimated: {money(selectedInspection.estimated_damage_cost)}</span>
+                        <span>Actual: {money(selectedInspection.actual_damage_cost)}</span>
+                      </div>
+                    </>
+                  )}
                 </div>
 
-                {/* Notes */}
                 {selectedInspection.notes && (
-                  <div>
-                    <h3 className="text-sm font-bold uppercase tracking-wider text-slate-700 mb-2">
-                      Inspector Notes & Recommendations
-                    </h3>
-                    <p className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700 whitespace-pre-wrap">
-                      {selectedInspection.notes}
-                    </p>
-                  </div>
+                  <p className="whitespace-pre-wrap rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
+                    {selectedInspection.notes}
+                  </p>
                 )}
 
-                {/* Galleries */}
                 {modalGalleries.map((gal) => {
                   if (gal.urls.length === 0) return null;
                   return (
                     <div key={gal.title}>
-                      <h3 className="text-sm font-bold uppercase tracking-wider text-slate-700 mb-2">
+                      <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-700">
                         {gal.title}
                       </h3>
                       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                         {gal.urls.map((url, i) => (
-                          <a
-                            key={`${url}-${i}`}
-                            href={url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="rounded-xl overflow-hidden border border-slate-200"
-                          >
-                            <img src={url} alt={`${gal.title} ${i + 1}`} className="h-32 w-full object-cover" />
+                          <a key={`${url}-${i}`} href={url} target="_blank" rel="noreferrer" className="overflow-hidden rounded-xl border border-slate-200">
+                            <img src={url} alt={`${gal.title} ${i + 1}`} className="h-28 w-full object-cover" />
                           </a>
                         ))}
                       </div>
@@ -472,21 +395,16 @@ export default function ResidentInspectionsPage() {
                 })}
               </div>
 
-              {/* Modal Footer */}
-              <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
-                <Link
-                  href={`/resident-portal/inspections/${selectedInspection.id}`}
-                  className="text-xs font-bold text-indigo-600 hover:underline"
-                >
+              <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
+                <Link href={`/resident-portal/inspections/${selectedInspection.id}`} className="text-xs font-bold text-indigo-600 hover:underline">
                   Open Dedicated Report Page →
                 </Link>
-
                 <button
                   type="button"
                   onClick={() => setSelectedInspection(null)}
-                  className="rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-slate-800"
+                  className="rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-bold text-white hover:bg-slate-800"
                 >
-                  Close Report
+                  Close
                 </button>
               </div>
             </div>
@@ -499,9 +417,9 @@ export default function ResidentInspectionsPage() {
 
 function ScoreCard({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 text-center">
+    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-center">
       <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{label}</p>
-      <p className="mt-1 font-bold text-slate-900 text-sm">{value}</p>
+      <p className="mt-1 text-sm font-bold text-slate-900">{value}</p>
     </div>
   );
 }

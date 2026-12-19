@@ -2,14 +2,13 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
 import { supabase } from "@/lib/supabase";
 import { resolveAuthenticatedResident, type AuthenticatedResident } from "@/lib/residentPortalAuth";
 
 type NavItem = {
   href: string;
   label: string;
-  badge?: string;
   icon: (props: { className?: string }) => React.JSX.Element;
   exact?: boolean;
 };
@@ -19,27 +18,41 @@ type NavSection = {
   items: NavItem[];
 };
 
-export default function ResidentSidebar() {
+const ROUTE_TITLES: Array<{ match: (path: string) => boolean; title: string }> = [
+  { match: (p) => p === "/resident-portal", title: "Dashboard" },
+  { match: (p) => p.startsWith("/resident-portal/bills"), title: "Bills & Late Fines" },
+  { match: (p) => p.startsWith("/resident-portal/payments"), title: "Payments & Receipts" },
+  { match: (p) => p.startsWith("/resident-portal/room"), title: "My Room & Bed" },
+  { match: (p) => p.startsWith("/resident-portal/contract"), title: "Contract & Rules" },
+  { match: (p) => p.startsWith("/resident-portal/maintenance"), title: "Maintenance Requests" },
+  { match: (p) => p.startsWith("/resident-portal/inspections"), title: "Room Inspections" },
+  { match: (p) => p.startsWith("/resident-portal/notices"), title: "Notices & Updates" },
+  { match: (p) => p.startsWith("/resident-portal/profile"), title: "My Profile & Documents" },
+  { match: (p) => p.startsWith("/resident-portal/change-password"), title: "Change Password" },
+];
+
+export default function ResidentPortalShell({ children }: { children: ReactNode }) {
   return (
     <Suspense
       fallback={
-        <>
-          <div className="h-16 w-full bg-slate-900 lg:hidden" />
-          <aside className="hidden h-screen w-72 shrink-0 flex-col bg-slate-900 p-5 text-slate-100 lg:flex border-r border-slate-800" />
-        </>
+        <div className="flex min-h-screen w-full flex-col bg-slate-50 lg:flex-row">
+          <div className="h-14 w-full bg-[#090d16] lg:hidden" />
+          <aside className="hidden h-screen w-64 shrink-0 bg-[#090d16] lg:block" />
+          <div className="min-w-0 flex-1">{children}</div>
+        </div>
       }
     >
-      <ResidentSidebarContent />
+      <ResidentPortalShellContent>{children}</ResidentPortalShellContent>
     </Suspense>
   );
 }
 
-function ResidentSidebarContent() {
+function ResidentPortalShellContent({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [desktopCollapsed, setDesktopCollapsed] = useState(false);
   const [resident, setResident] = useState<AuthenticatedResident | null>(null);
-  const [loadingUser, setLoadingUser] = useState(true);
 
   const fetchResidentInfo = useCallback(async () => {
     try {
@@ -48,9 +61,7 @@ function ResidentSidebarContent() {
         setResident(auth.resident);
       }
     } catch {
-      // Ignore background error
-    } finally {
-      setLoadingUser(false);
+      // Ignore background fetch error
     }
   }, []);
 
@@ -68,99 +79,62 @@ function ResidentSidebarContent() {
 
   const navSections: NavSection[] = [
     {
-      title: "Overview",
+      title: "Home",
       items: [
-        {
-          href: "/resident-portal",
-          label: "Dashboard",
-          icon: OverviewIcon,
-          exact: true,
-        },
+        { href: "/resident-portal", label: "Dashboard", icon: OverviewIcon, exact: true },
       ],
     },
     {
-      title: "Finances",
+      title: "Fees & Payments",
       items: [
-        {
-          href: "/resident-portal/bills",
-          label: "Bills & Fines",
-          icon: BillsIcon,
-        },
-        {
-          href: "/resident-portal/payments",
-          label: "Payments & Receipts",
-          icon: PaymentsIcon,
-        },
+        { href: "/resident-portal/bills", label: "My Bills & Fines", icon: BillsIcon },
+        { href: "/resident-portal/payments", label: "Pay & Receipts", icon: PaymentsIcon },
       ],
     },
     {
-      title: "Accommodation",
+      title: "Stay & Room",
       items: [
-        {
-          href: "/resident-portal/room",
-          label: "My Room & Bed",
-          icon: RoomIcon,
-        },
-        {
-          href: "/resident-portal/contract",
-          label: "Contract Agreement",
-          icon: ContractIcon,
-        },
+        { href: "/resident-portal/room", label: "My Room & Bed", icon: RoomIcon },
+        { href: "/resident-portal/contract", label: "Contract & Rules", icon: ContractIcon },
       ],
     },
     {
-      title: "Services & Alerts",
+      title: "Requests & Notices",
       items: [
-        {
-          href: "/resident-portal/maintenance",
-          label: "Maintenance Requests",
-          icon: MaintenanceIcon,
-        },
-        {
-          href: "/resident-portal/inspections",
-          label: "Room Inspections",
-          icon: InspectionIcon,
-        },
-        {
-          href: "/resident-portal/notices",
-          label: "Notices & Updates",
-          icon: NoticesIcon,
-        },
+        { href: "/resident-portal/maintenance", label: "Maintenance", icon: MaintenanceIcon },
+        { href: "/resident-portal/inspections", label: "Inspections", icon: InspectionIcon },
+        { href: "/resident-portal/notices", label: "Notices", icon: NoticesIcon },
       ],
     },
     {
       title: "Account",
       items: [
-        {
-          href: "/resident-portal/profile",
-          label: "My Profile",
-          icon: ProfileIcon,
-        },
-        {
-          href: "/resident-portal/change-password",
-          label: "Change Password",
-          icon: SecurityIcon,
-        },
+        { href: "/resident-portal/profile", label: "My Profile", icon: ProfileIcon },
+        { href: "/resident-portal/change-password", label: "Change Password", icon: SecurityIcon },
       ],
     },
   ];
 
   function isItemActive(item: NavItem) {
-    if (item.exact) {
-      return pathname === item.href;
-    }
+    if (item.exact) return pathname === item.href;
     return pathname === item.href || pathname.startsWith(`${item.href}/`);
   }
 
-  function renderNavList() {
+  const currentPageTitle =
+    ROUTE_TITLES.find((entry) => entry.match(pathname))?.title || "Resident Portal";
+
+  const residentInitial = resident?.full_name?.trim()?.charAt(0)?.toUpperCase() || "R";
+  const residentDisplayName = resident?.full_name || "Resident";
+
+  function renderNavList(compact = false) {
     return (
-      <div className="space-y-6">
+      <div className={compact ? "space-y-3.5" : "space-y-4"}>
         {navSections.map((section) => (
           <div key={section.title}>
-            <div className="px-3 pb-2 text-[10px] font-bold uppercase tracking-wider text-slate-400/80">
+            <div className="px-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400/80">
               {section.title}
             </div>
-            <nav className="space-y-1">
+            <nav className="space-y-0.5">
               {section.items.map((item) => {
                 const active = isItemActive(item);
                 const Icon = item.icon;
@@ -170,30 +144,21 @@ function ResidentSidebarContent() {
                     key={item.href}
                     href={item.href}
                     onClick={() => setMobileOpen(false)}
-                    className={`group flex items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all duration-150 ${
+                    className={`group flex items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium transition-all duration-150 ${
                       active
-                        ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white font-semibold shadow-md shadow-indigo-950/40"
-                        : "text-slate-300 hover:bg-slate-800/80 hover:text-white"
+                        ? "bg-indigo-600 text-white font-semibold shadow-sm"
+                        : "text-slate-300 hover:bg-slate-800/90 hover:text-white"
                     }`}
                   >
-                    <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex min-w-0 items-center gap-2.5">
                       <Icon
-                        className={`h-5 w-5 shrink-0 transition-colors ${
-                          active
-                            ? "text-white"
-                            : "text-slate-400 group-hover:text-indigo-300"
+                        className={`h-4 w-4 shrink-0 transition-colors ${
+                          active ? "text-white" : "text-slate-400 group-hover:text-indigo-300"
                         }`}
                       />
                       <span className="truncate">{item.label}</span>
                     </div>
-
-                    {active ? (
-                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-white shadow-xs" />
-                    ) : item.badge ? (
-                      <span className="rounded-md bg-indigo-900/60 border border-indigo-700/50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-200">
-                        {item.badge}
-                      </span>
-                    ) : null}
+                    {active && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-white" />}
                   </Link>
                 );
               })}
@@ -204,53 +169,57 @@ function ResidentSidebarContent() {
     );
   }
 
-  const residentInitial = resident?.full_name?.trim()?.charAt(0)?.toUpperCase() || "R";
-  const residentDisplayName = resident?.full_name || "Resident";
-
   return (
-    <>
-      {/* Mobile Top Navigation Bar */}
-      <div className="flex h-16 w-full items-center justify-between border-b border-slate-800 bg-slate-900 px-4 text-white lg:hidden">
+    <div className="flex min-h-screen w-full flex-col bg-slate-50 text-slate-900 lg:flex-row">
+      {/* Mobile Sticky Top Header */}
+      <header className="sticky top-0 z-30 flex h-14 w-full items-center justify-between border-b border-slate-800 bg-[#090d16] px-4 text-white lg:hidden print:hidden">
         <Link
           href="/resident-portal"
-          className="flex items-center gap-2.5 min-w-0"
+          className="flex min-w-0 items-center gap-2.5"
           onClick={() => setMobileOpen(false)}
         >
           <img
             src="/logo.jpg"
             alt="University Girls Hostel Logo"
-            className="h-9 w-9 shrink-0 rounded-full bg-white object-cover ring-2 ring-indigo-500/40"
+            className="h-8 w-8 shrink-0 rounded-full bg-white object-cover ring-2 ring-indigo-500/40"
           />
-          <div className="leading-tight truncate">
-            <span className="block text-xs font-bold text-white truncate">University Girls Hostel</span>
-            <span className="block text-[11px] font-extrabold text-indigo-400">Resident Portal</span>
+          <div className="min-w-0 leading-tight">
+            <span className="block truncate text-xs font-bold text-white">University Girls Hostel</span>
+            <span className="block truncate text-[11px] font-semibold text-indigo-300">{currentPageTitle}</span>
           </div>
         </Link>
-        <button
-          type="button"
-          aria-label="Open resident navigation menu"
-          aria-expanded={mobileOpen}
-          onClick={() => setMobileOpen(true)}
-          className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700 transition"
-        >
-          <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <line x1="4" x2="20" y1="6" y2="6" />
-            <line x1="4" x2="20" y1="12" y2="12" />
-            <line x1="4" x2="20" y1="18" y2="18" />
-          </svg>
-        </button>
-      </div>
+        <div className="flex items-center gap-2">
+          <Link
+            href="/resident-portal/payments"
+            className="rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-indigo-500"
+          >
+            Pay
+          </Link>
+          <button
+            type="button"
+            aria-label="Open resident navigation menu"
+            aria-expanded={mobileOpen}
+            onClick={() => setMobileOpen(true)}
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700 bg-slate-800 text-slate-100 transition hover:bg-slate-700"
+          >
+            <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <line x1="4" x2="20" y1="6" y2="6" />
+              <line x1="4" x2="20" y1="12" y2="12" />
+              <line x1="4" x2="20" y1="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+      </header>
 
       {/* Mobile Drawer Overlay */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div
-            className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs transition-opacity"
+            className="fixed inset-0 bg-slate-950/75 backdrop-blur-xs transition-opacity"
             onClick={() => setMobileOpen(false)}
             aria-hidden="true"
           />
-          <aside className="relative z-10 flex h-full w-72 max-w-[84vw] flex-col bg-slate-900 text-slate-100 shadow-2xl border-r border-slate-800">
-            {/* Mobile Drawer Header */}
+          <aside className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col border-r border-slate-800 bg-[#090d16] text-slate-100 shadow-2xl">
             <div className="flex items-center justify-between gap-3 border-b border-slate-800 p-4">
               <Link
                 href="/resident-portal"
@@ -260,11 +229,11 @@ function ResidentSidebarContent() {
                 <img
                   src="/logo.jpg"
                   alt="Logo"
-                  className="h-10 w-10 shrink-0 rounded-full bg-white object-cover ring-2 ring-indigo-500/40 shadow-sm"
+                  className="h-9 w-9 shrink-0 rounded-full bg-white object-cover ring-2 ring-indigo-500/40"
                 />
-                <div className="leading-tight">
-                  <span className="block text-sm font-bold text-white">University Girls</span>
-                  <span className="block text-sm font-extrabold text-indigo-400">Resident Portal</span>
+                <div className="min-w-0 leading-tight">
+                  <span className="block truncate text-sm font-bold text-white">University Girls Hostel</span>
+                  <span className="block text-xs font-semibold text-indigo-300">Resident Portal</span>
                 </div>
               </Link>
               <button
@@ -277,32 +246,26 @@ function ResidentSidebarContent() {
               </button>
             </div>
 
-            {/* Mobile Drawer Navigation Scrollable Area */}
-            <div className="flex-1 overflow-y-auto p-4">{renderNavList()}</div>
+            <div className="flex-1 overflow-y-auto p-3.5">{renderNavList()}</div>
 
-            {/* Mobile Drawer Footer */}
-            <div className="border-t border-slate-800 p-4 bg-slate-950/70">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-600/30 text-indigo-300 font-bold text-xs ring-1 ring-indigo-500/40">
+            <div className="border-t border-slate-800 bg-slate-950/80 p-3.5">
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/80 p-2.5">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-600/30 text-xs font-bold text-indigo-300 ring-1 ring-indigo-500/40">
                     {residentInitial}
                   </div>
                   <div className="min-w-0 leading-tight">
-                    <p className="text-xs font-semibold text-white truncate">{residentDisplayName}</p>
-                    <div className="flex items-center gap-1.5 mt-0.5">
-                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                      <span className="text-[10px] text-slate-400">Resident</span>
-                    </div>
+                    <p className="truncate text-xs font-semibold text-white">{residentDisplayName}</p>
+                    <p className="mt-0.5 text-[10px] text-emerald-400">Signed in</p>
                   </div>
                 </div>
-
                 <button
                   type="button"
                   onClick={handleLogout}
-                  title="Logout"
-                  className="rounded-lg p-2 text-slate-400 hover:bg-slate-800 hover:text-red-400 transition"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-900/50 bg-red-950/40 px-2.5 py-1.5 text-xs font-semibold text-red-300 transition hover:bg-red-900/60"
                 >
-                  <LogoutIcon className="h-4 w-4" />
+                  <LogoutIcon className="h-3.5 w-3.5" />
+                  Logout
                 </button>
               </div>
             </div>
@@ -310,69 +273,148 @@ function ResidentSidebarContent() {
         </div>
       )}
 
-      {/* Desktop Persistent Sidebar */}
-      <aside className="hidden h-screen w-72 shrink-0 flex-col bg-slate-900 border-r border-slate-800/90 text-slate-100 shadow-lg lg:sticky lg:top-0 lg:flex">
-        {/* Brand Header */}
-        <div className="p-5 border-b border-slate-800/80 bg-slate-900/60">
-          <Link
-            href="/resident-portal"
-            className="group flex items-center gap-3.5 focus:outline-none"
-          >
-            <div className="relative shrink-0">
+      {/* Desktop Left Sidebar (Clean Dark Style inspired by University Portal) */}
+      {!desktopCollapsed && (
+        <aside className="hidden h-screen w-64 shrink-0 flex-col border-r border-slate-800 bg-[#090d16] text-slate-100 shadow-lg lg:sticky lg:top-0 lg:flex print:hidden">
+          <div className="border-b border-slate-800/90 px-4 py-3.5">
+            <Link href="/resident-portal" className="group flex items-center gap-3 focus:outline-none">
               <img
                 src="/logo.jpg"
                 alt="University Girls Hostel Logo"
-                className="h-11 w-11 rounded-full bg-white object-cover ring-2 ring-indigo-500/40 shadow-md group-hover:ring-indigo-400 transition-all duration-200"
+                className="h-10 w-10 shrink-0 rounded-full bg-white object-cover ring-2 ring-indigo-500/40"
               />
-              <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full bg-emerald-500 ring-2 ring-slate-900" />
-            </div>
-            <div className="min-w-0">
-              <h1 className="text-base font-bold text-white tracking-tight leading-tight group-hover:text-indigo-200 transition-colors">
-                University Girls
-              </h1>
-              <span className="text-sm font-extrabold text-indigo-400 tracking-tight leading-none block">
-                Hostel
-              </span>
-              <span className="mt-1 inline-flex items-center rounded-md bg-indigo-950/90 border border-indigo-800/60 px-2 py-0.5 text-[9px] font-bold text-indigo-300 uppercase tracking-wider">
-                Resident Portal
-              </span>
-            </div>
-          </Link>
-        </div>
-
-        {/* Scrollable Navigation Menu */}
-        <div className="flex-1 overflow-y-auto px-3.5 py-4 scrollbar-thin scrollbar-thumb-slate-800 scrollbar-track-transparent hover:scrollbar-thumb-slate-700">
-          {renderNavList()}
-        </div>
-
-        {/* Bottom User / Resident Profile & Logout */}
-        <div className="border-t border-slate-800/80 p-3.5 bg-slate-950/60">
-          <div className="flex items-center justify-between rounded-xl bg-slate-800/60 p-2.5 border border-slate-700/50">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-600/30 text-indigo-300 font-bold text-xs ring-1 ring-indigo-500/40">
-                {residentInitial}
+              <div className="min-w-0">
+                <p className="truncate text-sm font-bold leading-tight text-white group-hover:text-indigo-200">
+                  University Girls
+                </p>
+                <p className="text-xs font-bold text-indigo-400">Hostel Portal</p>
               </div>
-              <div className="min-w-0 leading-tight">
-                <p className="text-xs font-semibold text-white truncate">{residentDisplayName}</p>
-                <div className="flex items-center gap-1.5 mt-0.5">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                  <span className="text-[10px] text-slate-400 font-medium">Resident Online</span>
+            </Link>
+          </div>
+
+          <div className="flex-1 overflow-y-auto px-3 py-3">{renderNavList(true)}</div>
+
+          <div className="border-t border-slate-800/90 bg-slate-950/70 p-3">
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/70 p-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-600/30 text-xs font-bold text-indigo-300 ring-1 ring-indigo-500/40">
+                  {residentInitial}
+                </div>
+                <div className="min-w-0 leading-tight">
+                  <p className="truncate text-xs font-semibold text-white">{residentDisplayName}</p>
+                  <p className="text-[10px] text-emerald-400">Active Session</p>
                 </div>
               </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                title="Logout"
+                className="rounded-lg p-1.5 text-slate-400 transition hover:bg-red-950/50 hover:text-red-400"
+              >
+                <LogoutIcon className="h-4 w-4" />
+              </button>
             </div>
+          </div>
+        </aside>
+      )}
 
+      {/* Main Column */}
+      <div className="min-w-0 flex-1 flex flex-col">
+        {/* Clean White Desktop Top Bar (UMT-style breadcrumb + toggle) */}
+        <header className="hidden h-14 items-center justify-between border-b border-slate-200 bg-white px-6 lg:flex print:hidden">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setDesktopCollapsed((prev) => !prev)}
+              aria-label={desktopCollapsed ? "Show navigation sidebar" : "Hide navigation sidebar"}
+              className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#0B1F4D] text-white transition hover:bg-indigo-900"
+            >
+              <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                <line x1="4" x2="20" y1="6" y2="6" />
+                <line x1="4" x2="20" y1="12" y2="12" />
+                <line x1="4" x2="20" y1="18" y2="18" />
+              </svg>
+            </button>
+            <span className="text-sm font-semibold text-sky-600">{currentPageTitle}</span>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <Link
+              href="/resident-portal/payments"
+              className="rounded-lg bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-700 transition hover:bg-indigo-100"
+            >
+              Pay Fee / Upload Receipt
+            </Link>
+            <Link
+              href="/resident-portal/profile"
+              className="flex items-center gap-2 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600 text-[11px] font-bold text-white">
+                {residentInitial}
+              </span>
+              <span className="max-w-[160px] truncate">{residentDisplayName}</span>
+            </Link>
             <button
               type="button"
               onClick={handleLogout}
-              title="Logout from Resident Portal"
-              className="rounded-lg p-2 text-slate-400 hover:bg-red-950/40 hover:text-red-400 transition"
+              className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 hover:text-red-600"
             >
-              <LogoutIcon className="h-4 w-4" />
+              Logout
             </button>
           </div>
+        </header>
+
+        {/* Page Body (Extra bottom padding on mobile for fixed thumb bar) */}
+        <div className="min-w-0 flex-1 pb-20 lg:pb-0 print:pb-0">
+          {children}
         </div>
-      </aside>
-    </>
+      </div>
+
+      {/* Fixed Mobile Bottom Navigation Bar */}
+      <nav
+        aria-label="Mobile bottom navigation"
+        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-slate-200 bg-white/95 px-1 py-1.5 shadow-[0_-4px_20px_rgba(15,23,42,0.08)] backdrop-blur-md lg:hidden print:hidden"
+      >
+        {[
+          { href: "/resident-portal", label: "Home", icon: OverviewIcon, exact: true },
+          { href: "/resident-portal/bills", label: "Bills", icon: BillsIcon },
+          { href: "/resident-portal/payments", label: "Pay", icon: PaymentsIcon },
+          { href: "/resident-portal/maintenance", label: "Requests", icon: MaintenanceIcon },
+        ].map((item) => {
+          const active = isItemActive(item);
+          const Icon = item.icon;
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              onClick={() => setMobileOpen(false)}
+              className={`flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-semibold transition ${
+                active ? "text-indigo-700" : "text-slate-500 hover:text-slate-900"
+              }`}
+            >
+              <span className={`rounded-lg px-2.5 py-1 ${active ? "bg-indigo-50" : ""}`}>
+                <Icon className="h-4 w-4" />
+              </span>
+              <span className="truncate">{item.label}</span>
+            </Link>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => setMobileOpen(true)}
+          className="flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-semibold text-slate-500 hover:text-slate-900"
+        >
+          <span className="rounded-lg px-2.5 py-1">
+            <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <circle cx="12" cy="5" r="1.5" />
+              <circle cx="12" cy="12" r="1.5" />
+              <circle cx="12" cy="19" r="1.5" />
+            </svg>
+          </span>
+          <span>More</span>
+        </button>
+      </nav>
+    </div>
   );
 }
 

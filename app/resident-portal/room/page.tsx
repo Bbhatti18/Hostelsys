@@ -2,19 +2,12 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import ResidentPageHeader from "@/components/layout/ResidentPageHeader";
 import { loadResidentPortalData, type ResidentPortalData } from "@/lib/residentPortalData";
-import { normalizeBedLabel } from "@/lib/bedLabels";
+import { formatBedDisplay, formatMoneyPKR, formatShortDate } from "@/lib/residentPortalLabels";
 
 function text(value: unknown) {
   return value == null ? "" : String(value);
-}
-
-function money(value: unknown) {
-  return new Intl.NumberFormat("en-PK", {
-    style: "currency",
-    currency: "PKR",
-    maximumFractionDigits: 0,
-  }).format(Number(value || 0));
 }
 
 export default function ResidentRoomPage() {
@@ -41,7 +34,6 @@ export default function ResidentRoomPage() {
     }
 
     void fetchData();
-
     return () => {
       active = false;
     };
@@ -52,28 +44,26 @@ export default function ResidentRoomPage() {
   const admission = data?.admission;
 
   const roomNumber = text(room?.room_number) || "—";
-  const bedNumber = bed?.bed_number ? normalizeBedLabel(String(bed.bed_number)) : "—";
+  const bedDisplay = formatBedDisplay(text(bed?.bed_number));
   const roomType = text(room?.room_type) || "Standard";
   const admissionStatus = text(admission?.status) || "Active";
   const monthlyRent = admission?.monthly_rent ?? room?.monthly_rent ?? 0;
-  const admissionDate = text(admission?.admission_date).slice(0, 10) || "—";
-  const expectedLeaving = text(admission?.expected_leaving_date).slice(0, 10) || "—";
 
   return (
     <main className="min-h-screen bg-slate-50 p-4 sm:p-6 lg:p-8">
-      <div className="mx-auto max-w-5xl space-y-6">
-        {/* Header */}
-        <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-          <p className="text-sm font-semibold uppercase tracking-[0.2em] text-indigo-600">
-            University Girls Hostel
-          </p>
-          <h1 className="mt-2 text-2xl font-bold text-slate-900 sm:text-3xl">
-            My Room & Bed Allocation
-          </h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Your current room allocation, bed number, and residency details.
-          </p>
-        </section>
+      <div className="mx-auto max-w-5xl space-y-5">
+        <ResidentPageHeader
+          title="My Room & Bed"
+          description="Your current room allocation, bed assignment, and stay details."
+          actions={
+            <Link
+              href="/resident-portal/maintenance"
+              className="inline-flex min-h-[40px] items-center justify-center rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700"
+            >
+              Report Room Issue
+            </Link>
+          }
+        />
 
         {error && (
           <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700">
@@ -82,103 +72,75 @@ export default function ResidentRoomPage() {
         )}
 
         {loading ? (
-          <div className="rounded-3xl border border-slate-200 bg-white p-12 text-center text-slate-500 shadow-sm">
-            Loading your room allocation...
+          <div className="grid gap-4 sm:grid-cols-3">
+            {[1, 2, 3].map((k) => (
+              <div key={k} className="h-28 animate-pulse rounded-2xl border border-slate-200 bg-white" />
+            ))}
           </div>
         ) : !admission ? (
-          <div className="rounded-3xl border border-slate-200 bg-white p-12 text-center shadow-sm">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600 mb-4">
-              <svg className="h-7 w-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M2 4v16" />
-                <path d="M2 8h18a2 2 0 0 1 2 2v10" />
-                <path d="M2 17h20" />
-                <path d="M6 8v9" />
-              </svg>
-            </div>
+          <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-2xs sm:rounded-3xl">
             <h2 className="text-lg font-bold text-slate-900">No Active Room Allocation</h2>
-            <p className="mt-2 text-sm text-slate-500 max-w-md mx-auto">
-              You do not currently have an active room or bed assignment on file. Please contact the hostel administration.
+            <p className="mx-auto mt-2 max-w-md text-sm text-slate-500">
+              You do not currently have an active room or bed assignment on file. Please contact hostel administration.
             </p>
           </div>
         ) : (
-          <div className="space-y-6">
-            {/* Primary Details Card */}
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              <div className="rounded-2xl border border-indigo-100 bg-gradient-to-br from-indigo-50/80 to-white p-5 shadow-xs">
+          <div className="space-y-5">
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="rounded-2xl border border-indigo-100 bg-gradient-to-br from-indigo-50/80 to-white p-4 shadow-2xs sm:p-5">
                 <span className="text-xs font-bold uppercase tracking-wider text-indigo-600">
-                  Assigned Room
+                  Room Number
                 </span>
-                <p className="mt-2 text-3xl font-black text-slate-900">{roomNumber}</p>
-                <p className="mt-1 text-xs text-slate-500">Type: {roomType}</p>
+                <p className="mt-1.5 text-2xl font-black text-slate-900 sm:text-3xl">{roomNumber}</p>
+                <p className="mt-1 text-xs text-slate-500">{roomType}</p>
               </div>
 
-              <div className="rounded-2xl border border-indigo-100 bg-gradient-to-br from-indigo-50/80 to-white p-5 shadow-xs">
-                <span className="text-xs font-bold uppercase tracking-wider text-indigo-600">
+              <div className="rounded-2xl border border-emerald-100 bg-gradient-to-br from-emerald-50/70 to-white p-4 shadow-2xs sm:p-5">
+                <span className="text-xs font-bold uppercase tracking-wider text-emerald-700">
                   Assigned Bed
                 </span>
-                <p className="mt-2 text-3xl font-black text-slate-900">{bedNumber}</p>
+                <p className="mt-1.5 text-2xl font-black text-slate-900 sm:text-3xl">{bedDisplay}</p>
                 <p className="mt-1 text-xs text-slate-500">Status: {admissionStatus}</p>
               </div>
 
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:col-span-2 lg:col-span-1">
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs sm:p-5">
                 <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
                   Monthly Rent
                 </span>
-                <p className="mt-2 text-3xl font-black text-indigo-700">{money(monthlyRent)}</p>
-                <p className="mt-1 text-xs text-slate-500">Per billing cycle</p>
+                <p className="mt-1.5 text-2xl font-black text-indigo-700 sm:text-3xl">
+                  {formatMoneyPKR(monthlyRent)}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">Per billing month</p>
               </div>
             </div>
 
-            {/* Information Grid */}
-            <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-              <h2 className="text-lg font-bold text-slate-900 mb-4">Residency Agreement Details</h2>
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-                  <p className="text-xs font-semibold text-slate-500 uppercase">Admission Date</p>
-                  <p className="mt-1.5 font-bold text-slate-900">{admissionDate}</p>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-                  <p className="text-xs font-semibold text-slate-500 uppercase">Expected Leaving</p>
-                  <p className="mt-1.5 font-bold text-slate-900">{expectedLeaving}</p>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-                  <p className="text-xs font-semibold text-slate-500 uppercase">Room Status</p>
-                  <span className="mt-1.5 inline-block rounded-md bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
-                    {admissionStatus}
-                  </span>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-                  <p className="text-xs font-semibold text-slate-500 uppercase">Security Deposit</p>
-                  <p className="mt-1.5 font-bold text-slate-900">{money(admission?.security_deposit || 0)}</p>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-                  <p className="text-xs font-semibold text-slate-500 uppercase">Room Type</p>
-                  <p className="mt-1.5 font-bold text-slate-900">{roomType}</p>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-                  <p className="text-xs font-semibold text-slate-500 uppercase">Contract Status</p>
-                  <p className="mt-1.5 font-bold text-slate-900">{text(data?.contract?.status) || "Active"}</p>
-                </div>
+            <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs sm:rounded-3xl sm:p-6">
+              <h2 className="mb-4 text-lg font-bold text-slate-900">Stay &amp; Agreement Summary</h2>
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                <InfoTile label="Admission Date" value={formatShortDate(text(admission.admission_date))} />
+                <InfoTile label="Expected Leaving" value={formatShortDate(text(admission.expected_leaving_date))} />
+                <InfoTile label="Security Deposit" value={formatMoneyPKR(admission.security_deposit || 0)} />
+                <InfoTile label="Contract Status" value={text(data?.contract?.status) || "Active"} />
               </div>
 
-              <div className="mt-6 flex flex-wrap gap-3">
+              <div className="mt-5 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap">
                 <Link
                   href="/resident-portal/maintenance"
-                  className="rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700"
+                  className="inline-flex min-h-[42px] items-center justify-center rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-700"
                 >
-                  Report Room Maintenance
+                  Report Maintenance Issue
                 </Link>
                 <Link
                   href="/resident-portal/inspections"
-                  className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+                  className="inline-flex min-h-[42px] items-center justify-center rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
                 >
                   View Room Inspections
                 </Link>
                 <Link
                   href="/resident-portal/contract"
-                  className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+                  className="inline-flex min-h-[42px] items-center justify-center rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
                 >
-                  View Signed Contract
+                  View Hostel Contract
                 </Link>
               </div>
             </section>
@@ -186,5 +148,14 @@ export default function ResidentRoomPage() {
         )}
       </div>
     </main>
+  );
+}
+
+function InfoTile({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</p>
+      <p className="mt-1 text-sm font-bold text-slate-900">{value}</p>
+    </div>
   );
 }

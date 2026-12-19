@@ -238,66 +238,101 @@ export default function ProfileCompletion({
       )}
 
       {data && (
-        <fieldset disabled={busy || uploading} className="space-y-6">
+        <fieldset disabled={busy || uploading} className="space-y-4">
           {/* Personal Information */}
-          <div className="space-y-4">
-            <div className="border-b border-slate-100 pb-2">
-              <h3 className="text-base font-bold text-slate-900 sm:text-lg">Personal Information</h3>
-              <p className="text-xs text-slate-500">Basic resident identity details recorded with hostel administration.</p>
+          <details open className="rounded-2xl border border-slate-200 bg-slate-50/40 p-4 sm:p-5">
+            <summary className="cursor-pointer list-none">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">1. Personal Information</h3>
+                  <p className="text-xs text-slate-500">Basic identity details recorded with hostel administration.</p>
+                </div>
+                <span className="text-xs font-bold text-indigo-600">Tap to toggle</span>
+              </div>
+            </summary>
+            <div className="mt-4">
+              {fields(["resident_code", "full_name", "father_name", "gender", "cnic", "dob", "phone", "email"])}
             </div>
-            {fields(["resident_code", "full_name", "father_name", "gender", "cnic", "dob", "phone", "email"])}
-          </div>
+          </details>
 
           {/* Guardian Information */}
-          <div className="space-y-4">
-            <div className="border-b border-slate-100 pb-2">
-              <h3 className="text-base font-bold text-slate-900 sm:text-lg">Guardian Information</h3>
-              <p className="text-xs text-slate-500">Primary guardian or parent contact and CNIC details.</p>
+          <details open={!locked} className="rounded-2xl border border-slate-200 bg-slate-50/40 p-4 sm:p-5">
+            <summary className="cursor-pointer list-none">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">2. Guardian Information</h3>
+                  <p className="text-xs text-slate-500">Primary parent or guardian CNIC and phone number.</p>
+                </div>
+                <span className="text-xs font-bold text-indigo-600">Tap to toggle</span>
+              </div>
+            </summary>
+            <div className="mt-4">
+              {fields(["guardian_cnic", "guardian_phone"])}
             </div>
-            {fields(["guardian_cnic", "guardian_phone"])}
-          </div>
+          </details>
 
           {/* Emergency Contacts */}
-          <div className="space-y-4">
-            <div className="border-b border-slate-100 pb-2">
-              <h3 className="text-base font-bold text-slate-900 sm:text-lg">Emergency Contacts</h3>
-              <p className="text-xs text-slate-500">Individuals to contact in case of an emergency or urgent notice.</p>
+          <details open={!locked} className="rounded-2xl border border-slate-200 bg-slate-50/40 p-4 sm:p-5">
+            <summary className="cursor-pointer list-none">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">3. Emergency Contacts</h3>
+                  <p className="text-xs text-slate-500">People to contact in case of an emergency or urgent notice.</p>
+                </div>
+                <span className="text-xs font-bold text-indigo-600">Tap to toggle</span>
+              </div>
+            </summary>
+            <div className="mt-4 space-y-4">
+              <EmergencyContacts contacts={[...legacyEmergencyContact(data.resident), ...data.contacts]} readOnly />
+              {!locked && <EmergencyContacts contacts={contacts} onChange={setContacts} readOnly={review} />}
             </div>
-            <EmergencyContacts contacts={[...legacyEmergencyContact(data.resident), ...data.contacts]} readOnly />
-            {!locked && <EmergencyContacts contacts={contacts} onChange={setContacts} readOnly={review} />}
-          </div>
+          </details>
 
           {/* Address & Other Details */}
-          <div className="space-y-4">
-            <div className="border-b border-slate-100 pb-2">
-              <h3 className="text-base font-bold text-slate-900 sm:text-lg">Address &amp; Other Details</h3>
-              <p className="text-xs text-slate-500">Permanent residence, occupation, and university/work affiliations.</p>
+          <details open={!locked} className="rounded-2xl border border-slate-200 bg-slate-50/40 p-4 sm:p-5">
+            <summary className="cursor-pointer list-none">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">4. Address &amp; University / Work Details</h3>
+                  <p className="text-xs text-slate-500">Permanent home address and university or workplace.</p>
+                </div>
+                <span className="text-xs font-bold text-indigo-600">Tap to toggle</span>
+              </div>
+            </summary>
+            <div className="mt-4">
+              {fields(["permanent_address", "city", "nationality", "occupation", "company_university"])}
             </div>
-            {fields(["permanent_address", "city", "nationality", "occupation", "company_university"])}
-          </div>
+          </details>
 
           {/* Documents & Photo */}
-          <div className="space-y-4">
-            <div className="border-b border-slate-100 pb-2">
-              <h3 className="text-base font-bold text-slate-900 sm:text-lg">Documents &amp; Photo</h3>
-              <p className="text-xs text-slate-500">
-                Identity documents and profile photo. CNIC requires both front &amp; back in a single file under 400 KB.
-              </p>
+          <details id="documents" open className="scroll-mt-6 rounded-2xl border border-slate-200 bg-slate-50/40 p-4 sm:p-5">
+            <summary className="cursor-pointer list-none">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">5. Documents &amp; Photo</h3>
+                  <p className="text-xs text-slate-500">
+                    Profile photo plus Resident &amp; Guardian CNIC (front &amp; back in one file, under 400 KB).
+                  </p>
+                </div>
+                <span className="text-xs font-bold text-indigo-600">Tap to toggle</span>
+              </div>
+            </summary>
+            <div className="mt-4 space-y-4">
+              {fields(["resident_identity_type", "guardian_identity_type"])}
+              <ProfileDocuments
+                onBusyChange={setUploading}
+                readOnly={locked}
+                onDocumentsLoaded={setLoadedDocs}
+                onSaved={() => {
+                  setMessage("Document uploaded and saved successfully!");
+                  setError("");
+                }}
+                residentType={data.resident.resident_identity_type || details.resident_identity_type || "CNIC"}
+                guardianType={data.resident.guardian_identity_type || details.guardian_identity_type || "CNIC"}
+                slots={portalDocumentSlots}
+              />
             </div>
-            {fields(["resident_identity_type", "guardian_identity_type"])}
-            <ProfileDocuments
-              onBusyChange={setUploading}
-              readOnly={locked}
-              onDocumentsLoaded={setLoadedDocs}
-              onSaved={() => {
-                setMessage("Document uploaded and saved successfully! Uploaded documents are saved automatically.");
-                setError("");
-              }}
-              residentType={data.resident.resident_identity_type || details.resident_identity_type || "CNIC"}
-              guardianType={data.resident.guardian_identity_type || details.guardian_identity_type || "CNIC"}
-              slots={portalDocumentSlots}
-            />
-          </div>
+          </details>
 
           {/* Bottom Review / Action Buttons */}
           {!locked && (

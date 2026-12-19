@@ -1,7 +1,6 @@
 /* eslint-disable @next/next/no-img-element -- Existing Supabase photo URLs are not restricted to a configured image host. */
 "use client";
 
-import Link from "next/link";
 import {
   ChangeEvent,
   FormEvent,
@@ -10,9 +9,11 @@ import {
   useRef,
   useState,
 } from "react";
+import ResidentPageHeader from "@/components/layout/ResidentPageHeader";
 import { safeStorageFileName, validateImageFile } from "@/lib/imageValidation";
 import { resolveAuthenticatedResident } from "@/lib/residentPortalAuth";
 import { supabase } from "@/lib/supabase";
+import { formatShortDate } from "@/lib/residentPortalLabels";
 
 type Row = Record<string, unknown>;
 type Priority = "Low" | "Medium" | "High";
@@ -28,16 +29,22 @@ type MaintenancePhoto = {
 };
 
 const inputClass =
-  "w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100 disabled:cursor-not-allowed disabled:bg-slate-100";
+  "w-full min-h-[44px] rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100 disabled:cursor-not-allowed disabled:bg-slate-100";
 const text = (value: unknown) => (value == null ? "" : String(value));
 const field = (row: Row, keys: string[], fallback = "—") =>
   keys.map((key) => text(row[key]).trim()).find(Boolean) || fallback;
 const photos = (input: unknown) =>
   Array.isArray(input)
-    ? input.filter(
-        (item): item is string => typeof item === "string" && item.length > 0,
-      )
+    ? input.filter((item): item is string => typeof item === "string" && item.length > 0)
     : [];
+
+function maintenanceStatusClass(status: string) {
+  const s = status.trim().toLowerCase();
+  if (s === "completed" || s === "resolved") return "bg-emerald-100 text-emerald-800";
+  if (s === "in progress" || s === "assigned") return "bg-blue-100 text-blue-800";
+  if (s === "cancelled" || s === "rejected") return "bg-slate-200 text-slate-700";
+  return "bg-amber-100 text-amber-800";
+}
 
 function reportOperationError(operation: string, error: OperationError | null) {
   console.error(`[resident-maintenance] ${operation} failed`, {
@@ -53,7 +60,7 @@ export default function ResidentMaintenancePage() {
   const [requests, setRequests] = useState<Row[]>([]);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [category, setCategory] = useState("Other");
+  const [category, setCategory] = useState("Electrical");
   const [priority, setPriority] = useState<Priority>("Medium");
   const [photo, setPhoto] = useState<File | null>(null);
   const [hasActiveAdmission, setHasActiveAdmission] = useState(false);
@@ -70,9 +77,7 @@ export default function ResidentMaintenancePage() {
       const auth = await resolveAuthenticatedResident();
       if (!auth.resident) {
         if (!preserveFeedback) {
-          setError(
-            auth.error || "Your resident profile could not be verified.",
-          );
+          setError(auth.error || "Your resident profile could not be verified.");
         }
         setRequests([]);
         return;
@@ -103,9 +108,7 @@ export default function ResidentMaintenancePage() {
       if (requestResult.error) {
         reportOperationError("maintenance_requests select", requestResult.error);
         if (!preserveFeedback) {
-          setError(
-            "Your maintenance history could not be loaded. Please refresh and try again.",
-          );
+          setError("Your maintenance history could not be loaded. Please refresh and try again.");
         }
         return;
       }
@@ -132,10 +135,7 @@ export default function ResidentMaintenancePage() {
         requestRows.map((request) => ({
           ...request,
           linked_photos: photoRows
-            .filter(
-              (photoRow) =>
-                photoRow.maintenance_request_id === text(request.id),
-            )
+            .filter((photoRow) => photoRow.maintenance_request_id === text(request.id))
             .map((photoRow) => photoRow.photo_url),
         })),
       );
@@ -145,9 +145,7 @@ export default function ResidentMaintenancePage() {
         loadError instanceof Error ? { message: loadError.message } : null,
       );
       if (!preserveFeedback) {
-        setError(
-          "Your maintenance history could not be loaded. Please refresh and try again.",
-        );
+        setError("Your maintenance history could not be loaded. Please refresh and try again.");
       }
     } finally {
       setLoading(false);
@@ -177,7 +175,7 @@ export default function ResidentMaintenancePage() {
   function resetForm() {
     setTitle("");
     setDescription("");
-    setCategory("Other");
+    setCategory("Electrical");
     setPriority("Medium");
     setPhoto(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
@@ -212,14 +210,7 @@ export default function ResidentMaintenancePage() {
         .limit(1)
         .maybeSingle();
 
-      if (admissionResult.error) {
-        reportOperationError(
-          "active admission select",
-          admissionResult.error,
-        );
-        throw new Error("ADMISSION");
-      }
-      if (!admissionResult.data?.room_id) throw new Error("ADMISSION");
+      if (admissionResult.error || !admissionResult.data?.room_id) throw new Error("ADMISSION");
 
       const roomResult = await supabase
         .from("rooms")
@@ -227,11 +218,8 @@ export default function ResidentMaintenancePage() {
         .eq("id", admissionResult.data.room_id)
         .maybeSingle();
 
-      if (roomResult.error) {
-        reportOperationError("admission room select", roomResult.error);
-        throw new Error("ROOM");
-      }
       if (
+        roomResult.error ||
         !roomResult.data ||
         text(roomResult.data.status).trim().toLowerCase() === "inactive"
       ) {
@@ -241,9 +229,7 @@ export default function ResidentMaintenancePage() {
       const requestResult = await supabase
         .from("maintenance_requests")
         .insert({
-          request_number: `MNT-${new Date().getFullYear()}-${Date.now()
-            .toString()
-            .slice(-7)}`,
+          request_number: `MNT-${new Date().getFullYear()}-${Date.now().toString().slice(-7)}`,
           resident_id: auth.resident.id,
           room_id: roomResult.data.id,
           title: title.trim(),
@@ -257,10 +243,6 @@ export default function ResidentMaintenancePage() {
         .single();
 
       if (requestResult.error || !requestResult.data) {
-        reportOperationError(
-          "maintenance_requests insert",
-          requestResult.error,
-        );
         throw new Error("REQUEST_INSERT");
       }
 
@@ -275,32 +257,15 @@ export default function ResidentMaintenancePage() {
               contentType: photo.type,
               upsert: false,
             });
+          if (uploadResult.error) throw new Error("PHOTO_UPLOAD");
 
-          if (uploadResult.error) {
-            reportOperationError(
-              "maintenance-photos storage upload",
-              uploadResult.error,
-            );
-            throw new Error("PHOTO_UPLOAD");
-          }
-
-          const photoUrl = path;
-          const photoLinkResult = await supabase
-            .from("maintenance_photos")
-            .insert({
-              maintenance_request_id: requestResult.data.id,
-              photo_type: "before",
-              photo_url: photoUrl,
-              created_at: new Date().toISOString(),
-            });
-
-          if (photoLinkResult.error) {
-            reportOperationError(
-              "maintenance_photos insert",
-              photoLinkResult.error,
-            );
-            throw new Error("PHOTO_LINK");
-          }
+          const photoLinkResult = await supabase.from("maintenance_photos").insert({
+            maintenance_request_id: requestResult.data.id,
+            photo_type: "before",
+            photo_url: path,
+            created_at: new Date().toISOString(),
+          });
+          if (photoLinkResult.error) throw new Error("PHOTO_LINK");
         } catch {
           photoFailed = true;
         }
@@ -308,32 +273,25 @@ export default function ResidentMaintenancePage() {
 
       resetForm();
       if (photoFailed) {
-        setError(
-          "Maintenance request was saved, but the photo could not be attached. Please contact management if needed.",
-        );
+        setError("Your request was saved, but the photo could not be uploaded. Staff can still see your request.");
       } else {
-        setMessage("Maintenance request submitted successfully.");
+        setMessage("Your maintenance request has been submitted! Hostel staff will review it shortly.");
       }
       void load(true);
     } catch (caught) {
       const code = caught instanceof Error ? caught.message : "";
       const messages: Record<string, string> = {
-        REQUIRED: "Title and description are required.",
+        REQUIRED: "Please enter both a short title and description of the issue.",
         INVALID_PHOTO:
           photo && validateImageFile(photo)
             ? validateImageFile(photo)!
-            : "Please select a valid image.",
+            : "Please select a valid JPG, PNG, or WebP image.",
         AUTH: "Your resident profile could not be verified. Please sign in again.",
-        ADMISSION:
-          "A current Active admission is required before submitting a maintenance request.",
-        ROOM: "Your current admission room could not be verified. Please contact management.",
-        REQUEST_INSERT:
-          "Your maintenance request could not be submitted. Please try again.",
+        ADMISSION: "You need an Active admission before submitting a room maintenance request.",
+        ROOM: "Your room allocation could not be verified. Please contact management.",
+        REQUEST_INSERT: "Your maintenance request could not be submitted. Please try again.",
       };
-      setError(
-        messages[code] ||
-          "Your maintenance request could not be submitted. Please try again.",
-      );
+      setError(messages[code] || "Your maintenance request could not be submitted. Please try again.");
     } finally {
       setSaving(false);
       setLoading(false);
@@ -342,22 +300,11 @@ export default function ResidentMaintenancePage() {
 
   return (
     <main className="min-h-screen bg-slate-50 p-4 sm:p-6 lg:p-8">
-      <div className="mx-auto max-w-6xl space-y-6">
-        <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-          <p className="text-sm font-semibold uppercase tracking-[0.2em] text-indigo-600">
-            University Girls Hostel Resident Portal
-          </p>
-          <h1 className="mt-2 text-2xl font-bold sm:text-3xl">My Maintenance</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Submit a request for your current room and track its status.
-          </p>
-          <Link
-            href="/resident-portal"
-            className="mt-4 inline-flex text-sm font-semibold text-indigo-700"
-          >
-            ← Back to portal
-          </Link>
-        </section>
+      <div className="mx-auto max-w-5xl space-y-5">
+        <ResidentPageHeader
+          title="Maintenance Requests"
+          description="Report any repair issue in your room (electrical, plumbing, furniture, internet) and track repair progress."
+        />
 
         {(message || error) && (
           <p
@@ -371,102 +318,107 @@ export default function ResidentMaintenancePage() {
           </p>
         )}
 
-        <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
-          <h2 className="text-xl font-bold">New Maintenance Request</h2>
+        <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs sm:rounded-3xl sm:p-6">
+          <h2 className="text-lg font-bold text-slate-900 sm:text-xl">Report a New Issue</h2>
           {!hasActiveAdmission && !loading ? (
-            <p className="mt-5 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
-              Your admission is awaiting contract signing, deposit verification, and admin activation.
+            <p className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+              Maintenance requests are available once your contract and deposit are verified and your admission is Active.
             </p>
           ) : (
-          <form
-            onSubmit={submit}
-            className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2"
-          >
-            <label className="min-w-0">
-              <span className="mb-2 block text-sm font-semibold">Title *</span>
-              <input
-                required
-                value={title}
-                onChange={(event) => setTitle(event.target.value)}
-                className={inputClass}
-                disabled={saving}
-              />
-            </label>
-            <label className="min-w-0">
-              <span className="mb-2 block text-sm font-semibold">Category</span>
-              <select
-                value={category}
-                onChange={(event) => setCategory(event.target.value)}
-                className={inputClass}
-                disabled={saving}
-              >
-                {["Electrical", "Plumbing", "Furniture", "Appliance", "Cleaning", "Internet", "Other"].map(
-                  (item) => <option key={item}>{item}</option>,
-                )}
-              </select>
-            </label>
-            <label className="min-w-0">
-              <span className="mb-2 block text-sm font-semibold">Priority</span>
-              <select
-                value={priority}
-                onChange={(event) =>
-                  setPriority(event.target.value as Priority)
-                }
-                className={inputClass}
-                disabled={saving}
-              >
-                <option>Low</option>
-                <option>Medium</option>
-                <option>High</option>
-              </select>
-            </label>
-            <label className="min-w-0">
-              <span className="mb-2 block text-sm font-semibold">Issue Photo</span>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                onChange={choosePhoto}
-                className={inputClass}
-                disabled={saving}
-              />
-            </label>
-            <label className="min-w-0 md:col-span-2">
-              <span className="mb-2 block text-sm font-semibold">Description *</span>
-              <textarea
-                required
-                value={description}
-                onChange={(event) => setDescription(event.target.value)}
-                className={`${inputClass} min-h-28`}
-                disabled={saving}
-              />
-            </label>
-            <div className="md:col-span-2">
-              <button
-                type="submit"
-                disabled={saving}
-                className="w-full rounded-xl bg-indigo-600 px-5 py-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
-              >
-                {saving ? "Submitting..." : "Submit Request"}
-              </button>
-            </div>
-          </form>
+            <form onSubmit={submit} className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+              <label className="min-w-0">
+                <span className="mb-1.5 block text-sm font-semibold text-slate-800">Issue Title *</span>
+                <input
+                  required
+                  placeholder="e.g. Bathroom tap leaking / AC not cooling"
+                  value={title}
+                  onChange={(event) => setTitle(event.target.value)}
+                  className={inputClass}
+                  disabled={saving}
+                />
+              </label>
+
+              <label className="min-w-0">
+                <span className="mb-1.5 block text-sm font-semibold text-slate-800">Category</span>
+                <select
+                  value={category}
+                  onChange={(event) => setCategory(event.target.value)}
+                  className={inputClass}
+                  disabled={saving}
+                >
+                  {["Electrical", "Plumbing", "Furniture", "Appliance", "Cleaning", "Internet", "Other"].map(
+                    (item) => (
+                      <option key={item}>{item}</option>
+                    ),
+                  )}
+                </select>
+              </label>
+
+              <label className="min-w-0">
+                <span className="mb-1.5 block text-sm font-semibold text-slate-800">Urgency / Priority</span>
+                <select
+                  value={priority}
+                  onChange={(event) => setPriority(event.target.value as Priority)}
+                  className={inputClass}
+                  disabled={saving}
+                >
+                  <option value="Low">Low (Can wait a few days)</option>
+                  <option value="Medium">Medium (Normal repair)</option>
+                  <option value="High">High (Urgent / safety issue)</option>
+                </select>
+              </label>
+
+              <label className="min-w-0">
+                <span className="mb-1.5 block text-sm font-semibold text-slate-800">
+                  Attach Photo (Optional)
+                </span>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={choosePhoto}
+                  className="block min-h-[44px] w-full rounded-xl border border-dashed border-indigo-300 bg-indigo-50/40 p-2 text-xs text-slate-700 file:mr-3 file:rounded-lg file:border-0 file:bg-indigo-600 file:px-3 file:py-1.5 file:text-xs file:font-bold file:text-white"
+                  disabled={saving}
+                />
+              </label>
+
+              <label className="min-w-0 md:col-span-2">
+                <span className="mb-1.5 block text-sm font-semibold text-slate-800">
+                  Describe the Problem *
+                </span>
+                <textarea
+                  required
+                  placeholder="Tell us clearly what needs fixing and where in the room it is located..."
+                  value={description}
+                  onChange={(event) => setDescription(event.target.value)}
+                  className="min-h-24 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100"
+                  disabled={saving}
+                />
+              </label>
+
+              <div className="md:col-span-2">
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="min-h-[46px] w-full rounded-xl bg-indigo-600 px-6 py-3 text-sm font-bold text-white transition hover:bg-indigo-700 disabled:opacity-60 sm:w-auto"
+                >
+                  {saving ? "Submitting..." : "Submit Maintenance Request"}
+                </button>
+              </div>
+            </form>
           )}
         </section>
 
-        <section className="space-y-4">
+        <section id="my-requests" className="space-y-4 scroll-mt-6">
+          <h2 className="px-1 text-lg font-bold text-slate-900">Your Maintenance History</h2>
           {loading ? (
-            <p className="rounded-3xl bg-white p-8 text-center text-slate-500">
-              Loading requests...
-            </p>
+            <div className="h-32 animate-pulse rounded-2xl border border-slate-200 bg-white" />
           ) : requests.length === 0 ? (
-            <p className="rounded-3xl bg-white p-8 text-center text-slate-500">
-              No maintenance requests found.
+            <p className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500 shadow-2xs">
+              You have not submitted any maintenance requests yet.
             </p>
           ) : (
-            requests.map((request) => (
-              <ResidentRequestCard key={text(request.id)} request={request} />
-            ))
+            requests.map((request) => <ResidentRequestCard key={text(request.id)} request={request} />)
           )}
         </section>
       </div>
@@ -476,9 +428,9 @@ export default function ResidentMaintenancePage() {
 
 function Info({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-2xl bg-slate-50 p-4">
-      <p className="text-xs font-semibold uppercase text-slate-500">{label}</p>
-      <p className="mt-2 font-semibold">{value}</p>
+    <div className="rounded-xl bg-slate-50 p-3">
+      <p className="text-[11px] font-semibold uppercase text-slate-500">{label}</p>
+      <p className="mt-1 text-sm font-bold text-slate-900">{value}</p>
     </div>
   );
 }
@@ -496,54 +448,44 @@ function ResidentRequestCard({ request }: { request: Row }) {
   const status = field(request, ["status"], "Pending");
 
   return (
-    <article className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+    <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs sm:rounded-3xl sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <p className="text-xs font-bold uppercase text-indigo-600">
             {field(request, ["request_number"], "Request")}
           </p>
-          <h2 className="mt-1 text-xl font-bold">{field(request, ["title"])}</h2>
-          <p className="mt-2 text-sm text-slate-600">
-            {field(request, ["description"])}
-          </p>
+          <h3 className="mt-0.5 text-lg font-bold text-slate-900">{field(request, ["title"])}</h3>
+          <p className="mt-1.5 text-sm text-slate-600">{field(request, ["description"])}</p>
         </div>
-        <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-700">
+        <span className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold ${maintenanceStatusClass(status)}`}>
           {status}
         </span>
       </div>
-      <div className="mt-5 grid gap-3 sm:grid-cols-3">
+
+      <div className="mt-4 grid grid-cols-3 gap-2.5">
         <Info
-          label="Date"
-          value={field(request, ["complaint_date", "created_at"]).slice(0, 10)}
+          label="Submitted"
+          value={formatShortDate(field(request, ["complaint_date", "created_at"]).slice(0, 10))}
         />
         <Info label="Category" value={field(request, ["category"], "Other")} />
         <Info label="Priority" value={field(request, ["priority"], "Medium")} />
       </div>
-      <div className="mt-5 grid gap-2 sm:grid-cols-5">
+
+      <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Timeline label="Created" date={text(request.created_at)} />
         <Timeline label="Assigned" date={text(request.assigned_date)} />
         <Timeline
           label="In Progress"
           date={["In Progress", "Completed"].includes(status) ? text(request.updated_at) : ""}
         />
-        <Timeline
-          label="Completed"
-          date={text(request.completed_at || request.completion_date)}
-        />
-        <Timeline
-          label="Cancelled"
-          date={status === "Cancelled" ? text(request.updated_at) : ""}
-        />
+        <Timeline label="Completed" date={text(request.completed_at || request.completion_date)} />
       </div>
+
       {gallery.length > 0 && (
-        <div className="mt-5 grid grid-cols-2 gap-3 md:grid-cols-4">
+        <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
           {gallery.map((url, index) => (
             <a key={`${url}-${index}`} href={url} target="_blank" rel="noreferrer">
-              <img
-                src={url}
-                alt={`Maintenance photo ${index + 1}`}
-                className="h-36 w-full rounded-xl border object-cover"
-              />
+              <img src={url} alt={`Maintenance photo ${index + 1}`} className="h-28 w-full rounded-xl border object-cover" />
             </a>
           ))}
         </div>
@@ -555,15 +497,13 @@ function ResidentRequestCard({ request }: { request: Row }) {
 function Timeline({ label, date }: { label: string; date: string }) {
   return (
     <div
-      className={`rounded-xl border p-3 ${
-        date
-          ? "border-emerald-200 bg-emerald-50"
-          : "border-slate-200 bg-slate-50"
+      className={`rounded-xl border p-2.5 ${
+        date ? "border-emerald-200 bg-emerald-50" : "border-slate-200 bg-slate-50"
       }`}
     >
-      <p className="text-xs font-semibold">{label}</p>
-      <p className="mt-1 text-xs text-slate-500">
-        {date ? date.slice(0, 10) : "Not recorded"}
+      <p className="text-xs font-semibold text-slate-800">{label}</p>
+      <p className="mt-0.5 text-[11px] text-slate-500">
+        {date ? formatShortDate(date) : "Pending"}
       </p>
     </div>
   );

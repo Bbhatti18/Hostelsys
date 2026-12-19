@@ -98,45 +98,79 @@ export default function PaymentFollowups({ staff = false, tasks = false, onSubmi
   if (!staff && !tasks) {
     const chosen=rows.filter(r=>Object.prototype.hasOwnProperty.call(amounts,r.bill_id));
     const remainder=roundMoney(selected.reduce((sum,r)=>sum+preview(r).projectedAvailableRemainder,0));
+    const shortMonth = (value: string) =>
+      /^\d{4}-\d{2}$/.test(value)
+        ? new Date(`${value}-01T12:00:00Z`).toLocaleDateString("en-PK", {
+            month: "short",
+            year: "numeric",
+            timeZone: "Asia/Karachi",
+          })
+        : value;
     return <div className="space-y-5">
-      <section id="make-payment" className="scroll-mt-6 rounded-3xl border border-indigo-100 bg-white p-5 shadow-sm sm:p-7">
-        <div className="mb-6"><p className="text-xs font-semibold uppercase tracking-widest text-indigo-600">Payments &amp; Receipts</p><h2 className="mt-2 text-2xl font-bold text-slate-900">Make a Payment</h2><p className="mt-2 text-sm text-slate-500">Select what you&apos;re paying for and upload your payment receipt.</p></div>
-        {error && <p role="alert" className="mb-4 rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
-        {message && <p role="status" className="mb-4 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-700">{message}</p>}
-        <label className="block text-sm font-semibold text-slate-700">What are you paying for?<select className={input+' mt-2 rounded-xl py-3'} value={residentPurpose} disabled={busy} onChange={e=>choosePurpose(e.target.value)}>
-          <option value="">Select a payment</option>
-          {rents.map(r=><option key={'rent:'+r.bill_id} value={'rent:'+r.bill_id} disabled={Number(r.available)<=0}>Rent — {month(r.billing_month)} — {money(r.available)}{Number(r.available)<=0?' — Pending Verification':''}</option>)}{!!deposits.length && <option value="deposit">Security Deposit — {money(deposits[0].available)}</option>}
-          {rents.filter(r=>Number(r.available)>0).map(r=>{const d=deposits.find(d=>d.admission_id===r.admission_id&&Number(d.available)>0);return d?<option key={'combined:'+r.bill_id} value={'combined:'+r.bill_id+':'+d.bill_id}>Rent — {month(r.billing_month)} + Security Deposit — {money(Number(r.available)+Number(d.available))}</option>:null;})}
-          <option value="historical">Previous Payment Receipt</option>
-          {payable.filter(r=>!['Rent','Security Deposit'].includes(r.purpose)).map(r=><option value={'bill:'+r.bill_id} key={r.bill_id} disabled={Number(r.available)<=0}>{r.purpose} / {month(r.billing_month)} — {money(r.available)}{Number(r.available)<=0?' — Pending Verification':''}</option>)}
-        </select></label>
+      <section id="make-payment" className="scroll-mt-6 rounded-2xl border border-indigo-100 bg-white p-4 shadow-2xs sm:rounded-3xl sm:p-7">
+        <div className="mb-5">
+          <p className="text-xs font-bold uppercase tracking-widest text-indigo-600">Step 1 of 2 · Choose Bill</p>
+          <h2 className="mt-1 text-xl font-bold text-slate-900 sm:text-2xl">Make a Payment</h2>
+          <p className="mt-1 text-sm text-slate-600">Select the bill you want to pay and upload a photo or PDF of your payment receipt.</p>
+        </div>
+        {error && <p role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-medium text-red-700">{error}</p>}
+        {message && <p role="status" className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-medium text-emerald-700">{message}</p>}
+        <label className="block text-sm font-semibold text-slate-800">
+          What are you paying for?
+          <select
+            className="mt-2 block min-h-[46px] w-full truncate rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 pr-9 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100"
+            value={residentPurpose}
+            disabled={busy}
+            onChange={e=>choosePurpose(e.target.value)}
+          >
+            <option value="">-- Select a bill or option --</option>
+            {rents.map(r=><option key={'rent:'+r.bill_id} value={'rent:'+r.bill_id} disabled={Number(r.available)<=0}>Rent · {shortMonth(r.billing_month)} — {money(r.available)}{Number(r.available)<=0?' (Pending Review)':''}</option>)}
+            {!!deposits.length && <option value="deposit">Security Deposit — {money(deposits[0].available)}</option>}
+            {rents.filter(r=>Number(r.available)>0).map(r=>{const d=deposits.find(d=>d.admission_id===r.admission_id&&Number(d.available)>0);return d?<option key={'combined:'+r.bill_id} value={'combined:'+r.bill_id+':'+d.bill_id}>Rent ({shortMonth(r.billing_month)}) + Deposit — {money(Number(r.available)+Number(d.available))}</option>:null;})}
+            <option value="historical">Previous / Past Payment Receipt</option>
+            {payable.filter(r=>!['Rent','Security Deposit'].includes(r.purpose)).map(r=><option value={'bill:'+r.bill_id} key={r.bill_id} disabled={Number(r.available)<=0}>{r.purpose} · {shortMonth(r.billing_month)} — {money(r.available)}{Number(r.available)<=0?' (Pending Review)':''}</option>)}
+          </select>
+        </label>
         {residentPurpose && <form key={formVersion} className="mt-5 space-y-5" onSubmit={e=>{e.preventDefault();void submit();}}>
           <fieldset disabled={busy} className="space-y-5">
             {against==='current' && <>
-              <div className="grid gap-3 sm:grid-cols-2">{chosen.map(r=><div key={r.bill_id} className="min-w-0 rounded-2xl bg-indigo-50/60 p-4"><h3 className="font-semibold text-slate-900">{r.purpose}{r.purpose==='Rent'?' / '+month(r.billing_month):''}</h3><p className="mt-1 text-sm text-slate-600">{Number(r.pending)>0?'Financial balance:':'Amount due:'} <strong>{money(r.remaining)}</strong></p>{Number(r.pending)>0 && <div className="mt-1 space-y-1 text-xs text-amber-800"><p>Awaiting verification: {money(r.pending)}</p><p>Available to pay now: {money(preview(r).available)}</p><p>Your financial balance changes only after verification.</p><p>Amount still available to pay after this submission: {money(preview(r).projectedAvailableRemainder)}</p></div>}
-                {Number(r.available)>0 ? <label className="mt-4 block text-sm font-medium">Amount you are paying<input required className={input+' mt-2 rounded-xl bg-white py-3'} type="number" min="0.01" step="0.01" max={r.available} value={amounts[r.bill_id]||''} onChange={e=>setAmounts(a=>({...a,[r.bill_id]:e.target.value}))}/></label>:<p className="mt-3 text-sm">Your receipt is awaiting review. No further payment is needed right now.</p>}
+              <div className="grid gap-3 sm:grid-cols-2">{chosen.map(r=><div key={r.bill_id} className="min-w-0 rounded-2xl border border-indigo-100 bg-indigo-50/50 p-4">
+                <h3 className="font-bold text-slate-900">{r.purpose}{r.purpose==='Rent'?' · '+month(r.billing_month):''}</h3>
+                <p className="mt-1 text-sm text-slate-600">{Number(r.pending)>0?'Current Balance:':'Amount Due:'} <strong className="text-slate-900">{money(r.remaining)}</strong></p>
+                {Number(r.pending)>0 && <div className="mt-2 space-y-1 rounded-xl bg-amber-50 p-2.5 text-xs text-amber-800"><p>Awaiting review: {money(r.pending)}</p><p>Remaining available to pay: {money(preview(r).available)}</p><p>Balances update after staff verification.</p></div>}
+                {Number(r.available)>0 ? <label className="mt-3 block text-sm font-semibold text-slate-700">Amount You Paid (Rs)<input required className="mt-1.5 block min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100" type="number" min="0.01" step="0.01" max={r.available} value={amounts[r.bill_id]||''} onChange={e=>setAmounts(a=>({...a,[r.bill_id]:e.target.value}))}/></label>:<p className="mt-3 text-sm font-medium text-amber-800">Your receipt is already awaiting staff review.</p>}
               </div>)}</div>
-              <div className="flex justify-between gap-3 text-lg font-bold text-slate-900"><span>Total Payment</span><span>{money(total)}</span></div>
-              {partial && <div className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50/60 p-4"><h3 className="font-semibold text-amber-950">Amount still available to pay after this submission: {money(remainder)}</h3>
-                {selected.filter(r=>preview(r).requiresCommitment).map(r=><p key={r.bill_id} className="text-sm">{r.purpose}: {money(preview(r).projectedAvailableRemainder)} remaining</p>)}
-                <label className="block text-sm font-medium">When will you pay the remaining amount?<input required type="date" className={input+' mt-2 bg-white'} value={date} onChange={e=>setDate(e.target.value)}/></label>
-                <label className="block text-sm font-medium">Reason / note<textarea required rows={2} className={input+' mt-2 bg-white'} value={reason} onChange={e=>setReason(e.target.value)}/></label>
-                <label className="flex items-start gap-2 text-sm"><input required type="checkbox" className="mt-1" checked={ack} onChange={e=>setAck(e.target.checked)}/>I understand that {money(remainder)} will still be available to pay.</label>
+              <div className="flex items-center justify-between gap-3 rounded-xl bg-slate-900 px-4 py-3 text-base font-bold text-white"><span>Total Submitting Now</span><span>{money(total)}</span></div>
+              {partial && <div className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50/70 p-4">
+                <h3 className="text-sm font-bold text-amber-950">Partial Payment Plan — {money(remainder)} Remaining</h3>
+                <p className="text-xs text-amber-800">Since you are paying less than the full amount, please tell us when you will pay the remaining balance.</p>
+                {selected.filter(r=>preview(r).requiresCommitment).map(r=><p key={r.bill_id} className="text-xs font-semibold text-amber-900">{r.purpose}: {money(preview(r).projectedAvailableRemainder)} remaining</p>)}
+                <label className="block text-sm font-medium text-slate-800">When will you pay the rest?<input required type="date" className="mt-1.5 block min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" value={date} onChange={e=>setDate(e.target.value)}/></label>
+                <label className="block text-sm font-medium text-slate-800">Reason / note<textarea required rows={2} placeholder="Brief explanation..." className="mt-1.5 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" value={reason} onChange={e=>setReason(e.target.value)}/></label>
+                <label className="flex items-start gap-2.5 text-sm text-slate-800"><input required type="checkbox" className="mt-1 h-4 w-4 shrink-0" checked={ack} onChange={e=>setAck(e.target.checked)}/>I understand that {money(remainder)} will remain payable.</label>
               </div>}
             </>}
-            {against==='historical' && <><p className="text-sm text-slate-500">Use this option to submit a receipt for a payment made before your current portal payment record.</p><label className="block text-sm font-medium">Previous payment was for<select className={input+' mt-2'} value={historyPurpose} onChange={e=>setHistoryPurpose(e.target.value)}>{['Previous Rent','Previous Security Deposit','Previous Rent + Security Deposit','Other Charges'].map(p=><option key={p}>{p}</option>)}</select></label><label className="block text-sm font-medium">Payment Date<input required type="date" className={input+' mt-2'} value={historyDate} onChange={e=>setHistoryDate(e.target.value)}/></label></>}
-            {against!=='current' && <div className="grid gap-4 sm:grid-cols-2"><label className="block text-sm font-medium sm:col-span-2">{against==='other'?'What is this payment for? *':'Notes / Description *'}<textarea required rows={2} className={input+' mt-2'} value={reason} onChange={e=>setReason(e.target.value)}/></label><label className="block text-sm font-medium">Amount *<input required className={input+' mt-2'} type="number" min="0.01" step="0.01" value={evidenceAmount} onChange={e=>setEvidenceAmount(e.target.value)}/></label></div>}
-            <div className="border-t border-slate-100 pt-5"><h3 className="mb-4 font-semibold text-slate-900">Payment Details</h3><div className="grid gap-4 sm:grid-cols-2">
-              <label className="block text-sm font-medium">Payment Method *<select required className={input+' mt-2'} value={method} onChange={e=>setMethod(e.target.value)}><option value="">Select method</option>{['Cash Deposit','Bank Transfer','Card / Online Payment','Other'].map(m=><option key={m}>{m}</option>)}</select></label>
-              <label className="block text-sm font-medium">Reference Number<input className={input+' mt-2'} value={reference} onChange={e=>setReference(e.target.value)}/></label>
-              <label className="block min-w-0 text-sm font-medium sm:col-span-2">Upload Payment Receipt *<input required className={input+' mt-2 bg-slate-50 file:mr-3 file:rounded-lg file:border-0 file:bg-indigo-100 file:px-3 file:py-2 file:text-indigo-700'} type="file" accept="application/pdf,image/jpeg,image/png" onChange={e=>setFile(e.target.files?.[0]||null)}/><span className="mt-2 block text-xs font-normal text-slate-500">PDF, JPEG or PNG / maximum 5 MB</span></label>
-            </div></div>
-            <button disabled={busy || (against==='current' && (!selected.length || chosen.some(r=>Number(r.available)<=0)))} className="w-full rounded-xl bg-indigo-600 px-5 py-3 font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-50 sm:w-auto" type="submit">{busy?'Submitting...':'Submit for Verification'}</button>
+            {against==='historical' && <><p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-600">Submit a receipt for an older payment made before your current portal records.</p><label className="block text-sm font-medium text-slate-800">What was this payment for?<select className="mt-1.5 block min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" value={historyPurpose} onChange={e=>setHistoryPurpose(e.target.value)}>{['Previous Rent','Previous Security Deposit','Previous Rent + Security Deposit','Other Charges'].map(p=><option key={p}>{p}</option>)}</select></label><label className="block text-sm font-medium text-slate-800">Payment Date<input required type="date" className="mt-1.5 block min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" value={historyDate} onChange={e=>setHistoryDate(e.target.value)}/></label></>}
+            {against!=='current' && <div className="grid gap-4 sm:grid-cols-2"><label className="block text-sm font-medium text-slate-800 sm:col-span-2">{against==='other'?'What is this payment for? *':'Notes / Description *'}<textarea required rows={2} className="mt-1.5 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" value={reason} onChange={e=>setReason(e.target.value)}/></label><label className="block text-sm font-medium text-slate-800">Amount Paid (Rs) *<input required className="mt-1.5 block min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" type="number" min="0.01" step="0.01" value={evidenceAmount} onChange={e=>setEvidenceAmount(e.target.value)}/></label></div>}
+            <div className="border-t border-slate-100 pt-5">
+              <p className="text-xs font-bold uppercase tracking-widest text-indigo-600">Step 2 of 2 · Proof &amp; Submit</p>
+              <h3 className="mb-4 mt-1 text-base font-bold text-slate-900">Payment Details &amp; Receipt Upload</h3>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="block text-sm font-medium text-slate-800">Payment Method *<select required className="mt-1.5 block min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" value={method} onChange={e=>setMethod(e.target.value)}><option value="">Select method</option>{['Cash Deposit','Bank Transfer','Card / Online Payment','Other'].map(m=><option key={m}>{m}</option>)}</select></label>
+                <label className="block text-sm font-medium text-slate-800">Transaction / Reference No. (optional)<input placeholder="e.g. TID / Slip #" className="mt-1.5 block min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" value={reference} onChange={e=>setReference(e.target.value)}/></label>
+                <label className="block min-w-0 text-sm font-medium text-slate-800 sm:col-span-2">
+                  Upload Payment Receipt (Photo or PDF) *
+                  <input required className="mt-1.5 block w-full rounded-xl border border-dashed border-indigo-300 bg-indigo-50/40 p-2.5 text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-indigo-600 file:px-3.5 file:py-2 file:text-xs file:font-bold file:text-white" type="file" accept="application/pdf,image/jpeg,image/png" onChange={e=>setFile(e.target.files?.[0]||null)}/>
+                  <span className="mt-1.5 block text-xs font-normal text-slate-500">Accepted: JPG, PNG, or PDF (max 5 MB)</span>
+                </label>
+              </div>
+            </div>
+            <button disabled={busy || (against==='current' && (!selected.length || chosen.some(r=>Number(r.available)<=0)))} className="min-h-[46px] w-full rounded-xl bg-indigo-600 px-6 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-50 sm:w-auto" type="submit">{busy?'Submitting Receipt...':'Submit Payment for Verification'}</button>
           </fieldset>
         </form>}
-        <p className="mt-4 text-xs text-slate-500">For late fees and your full bill details, visit <Link href="/resident-portal/bills" className="font-semibold text-indigo-700 underline">My Bills</Link>.</p>
+        <p className="mt-4 text-xs text-slate-500">Want to check late fees or request a waiver? Open <Link href="/resident-portal/bills" className="font-semibold text-indigo-700 underline">My Bills &amp; Fines</Link>.</p>
       </section>
-      {rows.some(r=>r.followups.some(f=>f.status!=='Resolved')) && <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="text-lg font-bold text-slate-900">Payment Requests &amp; Plans</h2><div className="mt-3 space-y-3">{rows.map(r=>r.followups.filter(f=>f.status!=='Resolved').map(f=><article key={f.id} className="rounded-xl border border-slate-100 p-4"><div className="flex flex-wrap justify-between gap-2"><h3 className="font-semibold">{f.kind==='request'?'Payment Requested':'Your payment plan'} / {r.purpose}</h3><span className="text-xs font-medium text-amber-700">{f.status}</span></div><p className="mt-1 text-sm">{money(f.amount)} / Due {f.due_date}</p><p className="mt-2 whitespace-pre-wrap break-words text-sm text-slate-600">{f.note}</p><button type="button" className="mt-3 text-sm font-semibold text-indigo-700" onClick={()=>{choosePurpose(r.purpose==='Rent'?'rent:'+r.bill_id:r.purpose==='Security Deposit'?'deposit':'bill:'+r.bill_id,r.bill_id);document.getElementById('make-payment')?.scrollIntoView({behavior:'smooth'});}}>Make this payment</button></article>))}</div></section>}
+      {rows.some(r=>r.followups.some(f=>f.status!=='Resolved')) && <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs sm:rounded-3xl sm:p-5"><h2 className="text-lg font-bold text-slate-900">Payment Requests &amp; Plans</h2><div className="mt-3 space-y-3">{rows.map(r=>r.followups.filter(f=>f.status!=='Resolved').map(f=><article key={f.id} className="rounded-xl border border-slate-200 bg-slate-50/70 p-4"><div className="flex flex-wrap justify-between gap-2"><h3 className="font-semibold text-slate-900">{f.kind==='request'?'Payment Requested':'Your Payment Plan'} · {r.purpose}</h3><span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">{f.status}</span></div><p className="mt-1 text-sm font-semibold">{money(f.amount)} · Due {f.due_date}</p><p className="mt-2 whitespace-pre-wrap break-words text-sm text-slate-600">{f.note}</p><button type="button" className="mt-3 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-indigo-700" onClick={()=>{choosePurpose(r.purpose==='Rent'?'rent:'+r.bill_id:r.purpose==='Security Deposit'?'deposit':'bill:'+r.bill_id,r.bill_id);document.getElementById('make-payment')?.scrollIntoView({behavior:'smooth'});}}>Select to Pay</button></article>))}</div></section>}
     </div>;
   }
   // Staff Payments uses a contained request panel; resident and Dashboard views stay unchanged.

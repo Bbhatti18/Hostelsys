@@ -10,7 +10,7 @@ import {
   useState,
 } from "react";
 import SignatureCanvas from "react-signature-canvas";
-import { normalizeBedLabel } from "@/lib/bedLabels";
+import ResidentPageHeader from "@/components/layout/ResidentPageHeader";
 import ContractTermsViewer from "@/components/contract/ContractTermsViewer";
 import {
   getLatestContractAgreement,
@@ -21,6 +21,12 @@ import { resolveAuthenticatedResident } from "@/lib/residentPortalAuth";
 import { loadResidentPortalData } from "@/lib/residentPortalData";
 import { supabase } from "@/lib/supabase";
 import { getSupabaseErrorMessage } from "@/lib/supabaseErrors";
+import {
+  formatBedDisplay,
+  formatMoneyPKR,
+  formatShortContractRef,
+  formatShortDate,
+} from "@/lib/residentPortalLabels";
 
 type Contract = {
   id: string;
@@ -66,11 +72,7 @@ const signatureUploadTypes = new Set(["image/png", "image/jpeg"]);
 const maxSignatureBytes = 5 * 1024 * 1024;
 
 function money(value: number) {
-  return new Intl.NumberFormat("en-PK", {
-    style: "currency",
-    currency: "PKR",
-    maximumFractionDigits: 0,
-  }).format(value || 0);
+  return formatMoneyPKR(value);
 }
 
 export default function ResidentContractPage() {
@@ -133,7 +135,6 @@ export default function ResidentContractPage() {
     }
 
     const contract = portalResult.data.contract as Contract | null;
-
     if (!contract) {
       setData(null);
       setError("No contract is currently prepared for your admission.");
@@ -145,16 +146,16 @@ export default function ResidentContractPage() {
     try {
       agreementUrl = await getLatestContractAgreement(contract.id);
     } catch {
-      // The agreement PDF is optional; the immutable contract terms remain available.
+      // optional
     }
 
     setData({
       contract,
-      admission: admission as Admission,
+      admission,
       residentName: auth.resident.full_name || "Resident",
       roomNumber: String(portalResult.data.room?.room_number || "Not allocated"),
       bedNumber: portalResult.data.bed?.bed_number
-        ? normalizeBedLabel(String(portalResult.data.bed.bed_number))
+        ? formatBedDisplay(String(portalResult.data.bed.bed_number))
         : "Not allocated",
       agreementUrl,
     });
@@ -162,7 +163,6 @@ export default function ResidentContractPage() {
   }, []);
 
   useEffect(() => {
-    // Loading the authenticated resident contract is the external synchronization.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadContract();
   }, [loadContract]);
@@ -243,7 +243,7 @@ export default function ResidentContractPage() {
       if (!current.template_id || !getContractTerms(current)) {
         throw new Error("This contract does not contain complete terms. Please contact management.");
       }
-      if ((current.status) !== "Pending Signature") {
+      if (current.status !== "Pending Signature") {
         throw new Error("This contract is not awaiting a resident signature.");
       }
       const signatureStatus = current.resident_signature_status || "Pending";
@@ -254,26 +254,16 @@ export default function ResidentContractPage() {
       let signatureBlob: Blob;
       let signatureFileName = "resident-signature.png";
       if (signatureFile) {
-        if (
-          !signatureUploadTypes.has(signatureFile.type) ||
-          signatureFile.size > maxSignatureBytes
-        ) {
-          throw new Error("Upload a PNG, JPG, or JPEG signature image no larger than 5 MB.");
-        }
         signatureBlob = signatureFile;
         signatureFileName = signatureFile.name;
       } else {
-        const dataUrl = signatureRef.current!
-          .getTrimmedCanvas()
-          .toDataURL("image/png");
+        const dataUrl = signatureRef.current!.getTrimmedCanvas().toDataURL("image/png");
         signatureBlob = await fetch(dataUrl).then((response) => response.blob());
       }
-      const signatureUrl = await uploadResidentSignature(
-        current.id,
-        signatureBlob,
-        signatureFileName,
-      );
-      const { data: { session } } = await supabase.auth.getSession();
+      const signatureUrl = await uploadResidentSignature(current.id, signatureBlob, signatureFileName);
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
       const token = session?.access_token;
       if (!token) throw new Error("Please sign in to sign the contract.");
 
@@ -304,17 +294,29 @@ export default function ResidentContractPage() {
       setSaving(false);
     }
   }
+
   if (loading) {
-    return <main className="min-h-screen bg-slate-50 p-4 text-slate-600 sm:p-8">Loading your contract...</main>;
+    return (
+      <main className="min-h-screen bg-slate-50 p-4 sm:p-6 lg:p-8">
+        <div className="mx-auto max-w-5xl space-y-5">
+          <div className="h-28 animate-pulse rounded-2xl border border-slate-200 bg-white" />
+          <div className="h-44 animate-pulse rounded-2xl border border-slate-200 bg-white" />
+        </div>
+      </main>
+    );
   }
 
   if (!data) {
     return (
       <main className="min-h-screen bg-slate-50 p-4 sm:p-6">
-        <div className="mx-auto max-w-3xl rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8">
-          <h1 className="text-2xl font-bold text-slate-900">Resident Contract</h1>
-          <p className="mt-4 rounded-2xl bg-red-50 p-4 text-sm text-red-700">{error}</p>
-          <Link href="/resident-portal" className="mt-6 inline-block text-sm font-semibold text-indigo-700">← Back to portal</Link>
+        <div className="mx-auto max-w-3xl space-y-5">
+          <ResidentPageHeader
+            title="Contract & Hostel Rules"
+            description="Your hostel accommodation contract and signed terms."
+          />
+          <div className="rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-700">
+            {error}
+          </div>
         </div>
       </main>
     );
@@ -332,70 +334,82 @@ export default function ResidentContractPage() {
   const displayStatus = isContractActive
     ? "Active"
     : signed && data.admission.status === "Pending"
-    ? "Signed"
-    : data.contract.status || "Pending Signature";
+      ? "Signed"
+      : data.contract.status || "Pending Signature";
 
   return (
     <main className="min-h-screen bg-slate-50 p-4 sm:p-6 lg:p-8">
-      <div className="mx-auto max-w-5xl space-y-6">
-        <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-          <p className="text-sm font-semibold uppercase tracking-[0.2em] text-indigo-600">Hostel Management System</p>
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
-            <h1 className="text-2xl font-bold text-slate-900 sm:text-3xl">Resident Contract</h1>
-            <span className={`rounded-full px-4 py-2 text-xs font-bold sm:text-sm ${
-              isContractActive ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
-            }`}>
+      <div className="mx-auto max-w-5xl space-y-5">
+        <ResidentPageHeader
+          title="Contract Agreement & Rules"
+          description={
+            isContractActive
+              ? "Your residency agreement is signed and active."
+              : "Review the hostel rules below and add your signature to activate your admission."
+          }
+          actions={
+            <span
+              className={`rounded-full px-4 py-2 text-xs font-bold sm:text-sm ${
+                isContractActive ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
+              }`}
+            >
               {displayStatus}
             </span>
+          }
+        />
+
+        {(message || error) && (
+          <div
+            className={`rounded-2xl border p-4 text-sm font-medium ${
+              error
+                ? "border-red-200 bg-red-50 text-red-700"
+                : "border-emerald-200 bg-emerald-50 text-emerald-700"
+            }`}
+          >
+            {error || message}
           </div>
-          <p className="mt-2 text-sm text-slate-500">
-            {isContractActive
-              ? "Your contract is signed and active. Your resident profile and admission are active."
-              : "Signing confirms acceptance of terms and activates your resident account and admission automatically."}
-          </p>
-          <Link href="/resident-portal" className="mt-4 inline-flex text-sm font-semibold text-indigo-700 hover:underline">
-            ← Back to portal
-          </Link>
-        </section>
+        )}
 
-        {(message || error) && <div className={`rounded-2xl border p-4 text-sm font-medium ${error ? "border-red-200 bg-red-50 text-red-700" : "border-emerald-200 bg-emerald-50 text-emerald-700"}`}>{error || message}</div>}
-
-        <section className="grid gap-3 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:grid-cols-2 sm:gap-4 sm:p-6 xl:grid-cols-3">
-          <InfoCard label="Contract Number" value={data.contract.contract_number} />
+        <section className="grid grid-cols-2 gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs sm:rounded-3xl sm:p-6 lg:grid-cols-4">
+          <InfoCard
+            label="Contract Ref"
+            value={formatShortContractRef(data.contract.contract_number)}
+            title={data.contract.contract_number}
+          />
           <InfoCard label="Resident" value={data.residentName} />
-          <InfoCard label="Room / Bed" value={`${data.roomNumber} / ${data.bedNumber}`} />
-          <InfoCard label="Admission Date" value={data.admission.admission_date} />
-          <InfoCard label="Start / End" value={`${data.contract.start_date} / ${data.contract.end_date || "Open-ended"}`} />
+          <InfoCard label="Room & Bed" value={`${data.roomNumber} · ${data.bedNumber}`} />
+          <InfoCard label="Start Date" value={formatShortDate(data.contract.start_date)} />
           <InfoCard label="Monthly Rent" value={money(data.contract.monthly_rent ?? data.admission.monthly_rent)} />
           <InfoCard label="Security Deposit" value={money(data.contract.security_deposit ?? data.admission.security_deposit)} />
           <InfoCard label="Notice Period" value={`${data.contract.notice_period_days || 30} days`} />
-          <InfoCard label="Resident Signature" value={signatureStatus === "Signed" ? "Signed" : signatureStatus} />
-          <InfoCard label="Owner Signature" value="Signed" />
+          <InfoCard
+            label="Signatures"
+            value={`You: ${signatureStatus === "Signed" ? "Signed" : signatureStatus} · Hostel: Signed`}
+          />
         </section>
 
         <section className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 px-1">
             <div>
-              <h2 className="text-xl font-bold text-slate-900 sm:text-2xl">Terms & Conditions</h2>
-              <p className="text-sm text-slate-500">Please review all hostel accommodation rules, notice policies, and timings.</p>
+              <h2 className="text-lg font-bold text-slate-900 sm:text-xl">Terms &amp; Hostel Rules</h2>
+              <p className="text-xs text-slate-500 sm:text-sm">
+                Please read all hostel timings, utility policies, and vacating notice rules.
+              </p>
             </div>
             {data.agreementUrl && (
               <a
                 href={data.agreementUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 transition-colors"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-bold text-indigo-700 transition hover:bg-indigo-100"
               >
-                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                </svg>
                 Download Agreement PDF
               </a>
             )}
           </div>
 
           {terms ? (
-            <ContractTermsViewer content={terms} maxHeight="max-h-[600px]" />
+            <ContractTermsViewer content={terms} maxHeight="max-h-[540px]" />
           ) : (
             <div className="rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-700">
               No immutable contract terms are available. Signing is blocked. Please contact management.
@@ -404,45 +418,82 @@ export default function ResidentContractPage() {
         </section>
 
         {canSubmitSignature && (
-          <form onSubmit={signContract} className="space-y-5 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
+          <form onSubmit={signContract} className="space-y-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs sm:rounded-3xl sm:p-6">
             <div>
-              <h2 className="text-xl font-bold text-slate-900">Resident Declaration</h2>
-              <p className="mt-2 text-sm text-slate-600">Confirm your acceptance and provide either a drawn or uploaded handwritten signature.</p>
+              <h2 className="text-lg font-bold text-slate-900 sm:text-xl">Sign Contract</h2>
+              <p className="mt-1 text-sm text-slate-600">
+                Tick the box below and draw or upload your signature.
+              </p>
             </div>
-            <label className="flex items-start gap-3 text-sm text-slate-700">
-              <input type="checkbox" checked={acceptedTerms} onChange={(event) => setAcceptedTerms(event.target.checked)} disabled={saving || !terms} className="mt-1 h-4 w-4 shrink-0" />
+            <label className="flex items-start gap-3 text-sm text-slate-800">
+              <input
+                type="checkbox"
+                checked={acceptedTerms}
+                onChange={(event) => setAcceptedTerms(event.target.checked)}
+                disabled={saving || !terms}
+                className="mt-1 h-4 w-4 shrink-0"
+              />
               <span>I have read and agree to all contract terms and hostel rules.</span>
             </label>
             <div>
-              <p className="mb-2 text-sm font-semibold text-slate-700">Draw digital signature</p>
+              <p className="mb-2 text-sm font-semibold text-slate-700">Draw your signature</p>
               <div ref={canvasContainerRef} className="overflow-hidden rounded-xl border border-slate-300 bg-white">
-                <SignatureCanvas ref={signatureRef} penColor="black" canvasProps={{ width: canvasWidth, height: 200, className: "block h-[200px] w-full touch-none" }} />
+                <SignatureCanvas
+                  ref={signatureRef}
+                  penColor="black"
+                  canvasProps={{ width: canvasWidth, height: 180, className: "block h-[180px] w-full touch-none" }}
+                />
               </div>
-              <button type="button" onClick={() => signatureRef.current?.clear()} disabled={saving} className="mt-3 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700">Clear</button>
+              <button
+                type="button"
+                onClick={() => signatureRef.current?.clear()}
+                disabled={saving}
+                className="mt-2.5 rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Clear Signature
+              </button>
             </div>
             <div className="rounded-2xl border border-slate-200 p-4">
-              <p className="text-center text-sm font-bold uppercase tracking-wide text-slate-500">OR</p>
-              <label className="mt-3 block">
-                <span className="mb-2 block text-sm font-semibold text-slate-700">Upload handwritten signature</span>
-                <input type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" onChange={selectSignatureFile} disabled={saving} className="w-full rounded-xl border border-slate-300 p-2 text-sm" />
-                <span className="mt-2 block text-xs text-slate-500">PNG, JPG, or JPEG; maximum 5 MB.</span>
+              <p className="text-center text-xs font-bold uppercase tracking-wide text-slate-500">OR</p>
+              <label className="mt-2.5 block">
+                <span className="mb-2 block text-sm font-semibold text-slate-700">
+                  Upload signature image
+                </span>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,.png,.jpg,.jpeg"
+                  onChange={selectSignatureFile}
+                  disabled={saving}
+                  className="w-full rounded-xl border border-slate-300 p-2 text-sm"
+                />
+                <span className="mt-1.5 block text-xs text-slate-500">PNG or JPG (max 5 MB)</span>
               </label>
             </div>
-            <button type="submit" disabled={saving || !terms} className="w-full rounded-xl bg-indigo-600 px-5 py-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto">{saving ? "Submitting Signature & Activating..." : "Sign Contract & Activate"}</button>
+            <button
+              type="submit"
+              disabled={saving || !terms}
+              className="min-h-[46px] w-full rounded-xl bg-indigo-600 px-5 py-3 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50 sm:w-auto"
+            >
+              {saving ? "Submitting Signature..." : "Sign Contract & Activate"}
+            </button>
           </form>
         )}
 
         {!canSubmitSignature && isContractActive && (
-          <section className="rounded-3xl border border-emerald-200 bg-emerald-50/50 p-5 shadow-sm sm:p-6">
-            <h2 className="text-xl font-bold text-emerald-900">Contract Signed & Active</h2>
-            <p className="mt-2 text-sm text-emerald-700">Your contract has been signed and your account is active. No owner signature is pending.</p>
+          <section className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4 sm:rounded-3xl sm:p-5">
+            <h2 className="text-base font-bold text-emerald-900 sm:text-lg">✓ Contract Signed &amp; Active</h2>
+            <p className="mt-1 text-xs text-emerald-700 sm:text-sm">
+              Your contract has been signed and accepted. No further action is needed.
+            </p>
           </section>
         )}
 
         {!canSubmitSignature && signed && !isContractActive && (
-          <section className="rounded-3xl border border-amber-200 bg-amber-50 p-5 shadow-sm sm:p-6">
-            <h2 className="text-xl font-bold text-amber-900">Signature Recorded</h2>
-            <p className="mt-2 text-sm text-amber-700">Your signature is recorded. Click below to activate your account and contract immediately.</p>
+          <section className="rounded-2xl border border-amber-200 bg-amber-50 p-4 sm:rounded-3xl sm:p-5">
+            <h2 className="text-base font-bold text-amber-900 sm:text-lg">Signature Recorded</h2>
+            <p className="mt-1 text-xs text-amber-700 sm:text-sm">
+              Your signature is saved. Tap below to activate your account and contract.
+            </p>
             <button
               type="button"
               onClick={async () => {
@@ -450,13 +501,18 @@ export default function ResidentContractPage() {
                 setError("");
                 setMessage("");
                 try {
-                  const { data: { session } } = await supabase.auth.getSession();
+                  const {
+                    data: { session },
+                  } = await supabase.auth.getSession();
                   const token = session?.access_token;
                   if (!token) throw new Error("Please sign in to activate.");
                   const res = await fetch("/api/resident-portal/contract/sign", {
                     method: "POST",
                     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-                    body: JSON.stringify({ contractId: data.contract.id, signatureUrl: data.contract.resident_signature_url || "signed" }),
+                    body: JSON.stringify({
+                      contractId: data.contract.id,
+                      signatureUrl: data.contract.resident_signature_url || "signed",
+                    }),
                   });
                   const resData = await res.json().catch(() => null);
                   if (!res.ok || !resData?.success) throw new Error(resData?.error || "Activation failed.");
@@ -469,7 +525,7 @@ export default function ResidentContractPage() {
                 }
               }}
               disabled={saving}
-              className="mt-4 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700"
+              className="mt-3 min-h-[42px] rounded-xl bg-indigo-600 px-5 py-2 text-sm font-bold text-white hover:bg-indigo-700"
             >
               {saving ? "Activating..." : "Activate Account Now"}
             </button>
@@ -480,6 +536,11 @@ export default function ResidentContractPage() {
   );
 }
 
-function InfoCard({ label, value }: { label: string; value: string }) {
-  return <article className="rounded-2xl border border-slate-200 bg-slate-50 p-4"><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p><p className="mt-2 font-semibold text-slate-900">{value}</p></article>;
+function InfoCard({ label, value, title }: { label: string; value: string; title?: string }) {
+  return (
+    <article className="rounded-xl border border-slate-200 bg-slate-50 p-3.5" title={title}>
+      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</p>
+      <p className="mt-1 break-words text-sm font-bold text-slate-900">{value}</p>
+    </article>
+  );
 }

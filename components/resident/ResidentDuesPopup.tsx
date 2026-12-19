@@ -7,7 +7,7 @@ import {
   type FinancialRow,
   type FineWaiverSummary,
 } from "@/lib/residentFinancialSummary";
-import { rentPeriodLabel } from "@/lib/paymentReceiptPurpose";
+import { formatMonthYear, formatShortBillRef } from "@/lib/residentPortalLabels";
 
 function money(value: number) {
   return new Intl.NumberFormat("en-PK", {
@@ -34,8 +34,7 @@ function getDaysDiff(dueDateStr: string | null, today: string) {
   const due = new Date(`${dueDateStr.slice(0, 10)}T00:00:00`);
   const cur = new Date(`${today}T00:00:00`);
   if (Number.isNaN(due.getTime()) || Number.isNaN(cur.getTime())) return null;
-  const diffTime = due.getTime() - cur.getTime();
-  return Math.round(diffTime / (1000 * 60 * 60 * 24));
+  return Math.round((due.getTime() - cur.getTime()) / (1000 * 60 * 60 * 24));
 }
 
 export default function ResidentDuesPopup({
@@ -75,13 +74,11 @@ export default function ResidentDuesPopup({
 
   const financial = useMemo(
     () => buildResidentFinancialSummary({ admission, room, bed, bills, payments, fineWaivers }),
-    [admission, room, bed, bills, payments, fineWaivers]
+    [admission, room, bed, bills, payments, fineWaivers],
   );
 
   const totalOutstanding = financial.totalOutstandingWithFines;
   const hasDues = totalOutstanding > 0;
-
-  // Earliest deadline calculation & urgency level
   const paymentDeadline = financial.paymentDeadline;
   const daysDiff = getDaysDiff(paymentDeadline, todayStr);
 
@@ -89,7 +86,6 @@ export default function ResidentDuesPopup({
     financial.accountStatus === "Overdue" ||
     (daysDiff !== null && daysDiff < 0);
   const isDueToday = daysDiff === 0;
-  const isUpcoming = !isOverdue && !isDueToday && hasDues;
 
   const sessionKey = `stayhub:dues-popup:${residentId}:${totalOutstanding}:${paymentDeadline || "none"}`;
 
@@ -113,19 +109,14 @@ export default function ResidentDuesPopup({
     setIsOpen(false);
   }
 
-  function handleOpen() {
-    setIsOpen(true);
-  }
-
   if (!hasDues) return null;
 
   return (
     <>
-      {/* Sticky Top Banner if modal was closed */}
       {!isOpen && acknowledged && (
         <div
           role="status"
-          className={`mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-4 shadow-xs transition ${
+          className={`mx-auto mb-4 flex max-w-6xl flex-col gap-3 rounded-2xl border p-3.5 shadow-2xs sm:flex-row sm:items-center sm:justify-between sm:px-5 ${
             isOverdue
               ? "border-red-300 bg-red-50 text-red-900"
               : isDueToday
@@ -134,27 +125,27 @@ export default function ResidentDuesPopup({
           }`}
         >
           <div className="flex items-center gap-3">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white shadow-xs text-xl">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white text-base shadow-2xs">
               {isOverdue ? "⚠️" : isDueToday ? "⏰" : "📅"}
             </span>
             <div>
-              <p className="font-bold text-sm sm:text-base">
+              <p className="text-sm font-bold">
                 {isOverdue
-                  ? "Overdue Payment Notice"
+                  ? "Overdue Payment"
                   : isDueToday
                     ? "Payment Due Today"
-                    : "Upcoming Payment Reminder"}
-                : <span className="ml-1 text-base sm:text-lg font-black">{money(totalOutstanding)}</span>
+                    : "Upcoming Due"}
+                : <span className="ml-1 text-base font-black">{money(totalOutstanding)}</span>
               </p>
               <p className="text-xs opacity-90">
                 Deadline: {formatDateLabel(paymentDeadline)}
                 {daysDiff !== null && (
                   <span className="ml-1 font-semibold">
                     ({daysDiff < 0
-                      ? `${Math.abs(daysDiff)} day${Math.abs(daysDiff) > 1 ? "s" : ""} overdue`
+                      ? `${Math.abs(daysDiff)}d overdue`
                       : daysDiff === 0
                         ? "Due today"
-                        : `Due in ${daysDiff} day${daysDiff > 1 ? "s" : ""}`})
+                        : `In ${daysDiff}d`})
                   </span>
                 )}
               </p>
@@ -163,14 +154,14 @@ export default function ResidentDuesPopup({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={handleOpen}
-              className="rounded-xl border border-current px-3 py-1.5 text-xs font-bold transition hover:bg-white/60"
+              onClick={() => setIsOpen(true)}
+              className="rounded-xl border border-current/40 bg-white/60 px-3 py-2 text-xs font-bold transition hover:bg-white"
             >
-              View Breakdown
+              Details
             </button>
             <Link
               href="/resident-portal/payments"
-              className="rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-indigo-700"
+              className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-2xs transition hover:bg-indigo-700"
             >
               Pay Now
             </Link>
@@ -178,213 +169,198 @@ export default function ResidentDuesPopup({
         </div>
       )}
 
-      {/* Main Dues Popup Modal */}
       {isOpen && (
         <div
           role="presentation"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs animate-in fade-in duration-200"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/70 p-0 backdrop-blur-xs sm:items-center sm:p-4"
         >
           <section
             role="dialog"
             aria-modal="true"
             aria-labelledby="dues-popup-title"
-            className="w-full max-w-xl rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl sm:p-8 dark:border-slate-800 dark:bg-slate-900"
+            className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-5 shadow-2xl sm:rounded-3xl sm:p-7"
           >
-            {/* Header Badge */}
             <div className="flex items-center justify-between gap-3">
               <span
                 className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-extrabold uppercase tracking-wide ${
                   isOverdue
-                    ? "bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300"
+                    ? "bg-red-100 text-red-700"
                     : isDueToday
-                      ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
-                      : "bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300"
+                      ? "bg-amber-100 text-amber-800"
+                      : "bg-blue-100 text-blue-700"
                 }`}
               >
-                <span className="h-2 w-2 rounded-full bg-current animate-pulse" />
+                <span className="h-2 w-2 rounded-full bg-current" />
                 {isOverdue ? "Payment Overdue" : isDueToday ? "Due Today" : "Upcoming Due"}
               </span>
 
               <button
                 type="button"
                 onClick={handleDismiss}
-                className="rounded-full p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-700"
                 aria-label="Close dialog"
               >
-                <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                </svg>
+                ✕
               </button>
             </div>
 
-            {/* Title & Greeting */}
             <div className="mt-4">
-              <h2 id="dues-popup-title" className="text-2xl font-black text-slate-900 dark:text-white sm:text-3xl">
-                {isOverdue
-                  ? "Outstanding Dues Notice"
-                  : isDueToday
-                    ? "Hostel Dues Payable Today"
-                    : "Hostel Dues Reminder"}
+              <h2 id="dues-popup-title" className="text-xl font-black text-slate-900 sm:text-2xl">
+                {isOverdue ? "Pending Dues Notice" : "Hostel Dues Reminder"}
               </h2>
-              <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-300">
-                Hello <strong className="text-slate-900 dark:text-white">{residentName}</strong>
-                {roomName ? ` (Room ${roomName}${bedName ? `, ${bedName}` : ""})` : ""}, you have pending dues on your account.
+              <p className="mt-1 text-sm text-slate-600">
+                Hello <strong className="text-slate-900">{residentName}</strong>
+                {roomName && roomName !== "—"
+                  ? ` (Room ${roomName}${bedName && bedName !== "—" ? ` · Bed ${bedName}` : ""})`
+                  : ""}
+                , please review your pending balance below.
               </p>
             </div>
 
-            {/* Hero Amount Box */}
             <div
-              className={`mt-6 rounded-2xl border p-5 ${
+              className={`mt-4 rounded-2xl border p-4 ${
                 isOverdue
-                  ? "border-red-200 bg-red-50/70 dark:border-red-900/60 dark:bg-red-950/40"
+                  ? "border-red-200 bg-red-50/70"
                   : isDueToday
-                    ? "border-amber-200 bg-amber-50/70 dark:border-amber-900/60 dark:bg-amber-950/40"
-                    : "border-indigo-100 bg-indigo-50/70 dark:border-indigo-900/60 dark:bg-indigo-950/40"
+                    ? "border-amber-200 bg-amber-50/70"
+                    : "border-indigo-100 bg-indigo-50/70"
               }`}
             >
               <div className="flex flex-col gap-2 sm:flex-row sm:items-baseline sm:justify-between">
                 <div>
-                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Total Amount Due
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Total Payable
                   </span>
-                  <div className={`mt-1 text-3xl font-black sm:text-4xl ${
-                    isOverdue
-                      ? "text-red-700 dark:text-red-400"
-                      : isDueToday
-                        ? "text-amber-700 dark:text-amber-400"
-                        : "text-indigo-700 dark:text-indigo-400"
-                  }`}>
+                  <div
+                    className={`mt-0.5 text-3xl font-black ${
+                      isOverdue
+                        ? "text-red-700"
+                        : isDueToday
+                          ? "text-amber-700"
+                          : "text-indigo-700"
+                    }`}
+                  >
                     {money(totalOutstanding)}
                   </div>
                 </div>
 
                 <div className="text-left sm:text-right">
-                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                    Due Date / Deadline
+                  <span className="text-[11px] font-semibold uppercase text-slate-500">
+                    Due Date
                   </span>
-                  <p className="text-sm font-bold text-slate-900 dark:text-white sm:text-base">
+                  <p className="text-sm font-bold text-slate-900">
                     {formatDateLabel(paymentDeadline)}
                   </p>
                   {daysDiff !== null && (
-                    <span className={`inline-block text-xs font-extrabold ${
-                      daysDiff < 0
-                        ? "text-red-600 dark:text-red-400"
-                        : daysDiff === 0
-                          ? "text-amber-600 dark:text-amber-400"
-                          : "text-blue-600 dark:text-blue-400"
-                    }`}>
+                    <span
+                      className={`inline-block text-xs font-bold ${
+                        daysDiff < 0
+                          ? "text-red-600"
+                          : daysDiff === 0
+                            ? "text-amber-700"
+                            : "text-blue-600"
+                      }`}
+                    >
                       {daysDiff < 0
-                        ? `(${Math.abs(daysDiff)} day${Math.abs(daysDiff) > 1 ? "s" : ""} overdue)`
+                        ? `${Math.abs(daysDiff)} day${Math.abs(daysDiff) > 1 ? "s" : ""} overdue`
                         : daysDiff === 0
-                          ? "(Due today)"
-                          : `(Due in ${daysDiff} day${daysDiff > 1 ? "s" : ""})`}
+                          ? "Due today"
+                          : `Due in ${daysDiff} day${daysDiff > 1 ? "s" : ""}`}
                     </span>
                   )}
                 </div>
               </div>
             </div>
 
-            {/* Pending Dues Breakdown */}
-            <div className="mt-5">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Pending Charges Breakdown
+            <div className="mt-4">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                What Makes Up This Amount
               </h3>
-              <div className="mt-2.5 max-h-48 space-y-2 overflow-y-auto pr-1 text-sm">
-                {/* Monthly Rent */}
+              <div className="mt-2 space-y-2 text-sm">
                 {financial.monthlyRentDue > 0 && (
-                  <div className="flex items-center justify-between rounded-xl bg-slate-50 p-3 dark:bg-slate-800/80">
-                    <div>
-                      <p className="font-semibold text-slate-900 dark:text-white">
-                        🏠 Monthly Rent
-                      </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        {financial.rentDueDate ? `Due by ${formatDateLabel(financial.rentDueDate)}` : "Current cycle"}
+                  <div className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 p-3">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-slate-900">Monthly Rent</p>
+                      <p className="text-xs text-slate-500">
+                        {financial.rentDueDate
+                          ? `Due ${formatDateLabel(financial.rentDueDate)}`
+                          : "Current billing cycle"}
                       </p>
                     </div>
-                    <span className="font-black text-slate-900 dark:text-white">
+                    <span className="shrink-0 font-black text-slate-900">
                       {money(financial.monthlyRentDue)}
                     </span>
                   </div>
                 )}
 
-                {/* Security Deposit */}
                 {financial.depositBalance > 0 && (
-                  <div className="flex items-center justify-between rounded-xl bg-slate-50 p-3 dark:bg-slate-800/80">
-                    <div>
-                      <p className="font-semibold text-slate-900 dark:text-white">
-                        🛡️ Security Deposit
-                      </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        Admission Deposit ({financial.depositStatus})
+                  <div className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 p-3">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-slate-900">Security Deposit</p>
+                      <p className="text-xs text-slate-500">
+                        Status: {financial.depositStatus}
                       </p>
                     </div>
-                    <span className="font-black text-slate-900 dark:text-white">
+                    <span className="shrink-0 font-black text-slate-900">
                       {money(financial.depositBalance)}
                     </span>
                   </div>
                 )}
 
-                {/* Utility Line Items */}
                 {financial.utilityItems
                   .filter((item) => item.amount > 0)
                   .map((item) => (
                     <div
                       key={item.id}
-                      className="flex items-center justify-between rounded-xl bg-slate-50 p-3 dark:bg-slate-800/80"
+                      className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 p-3"
                     >
-                      <div>
-                        <p className="font-semibold text-slate-900 dark:text-white">
-                          ⚡ {item.title}
-                        </p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-slate-900">{item.title}</p>
+                        <p className="text-xs text-slate-500">
                           Due {formatDateLabel(item.dueDate)}
                         </p>
                       </div>
-                      <span className="font-black text-slate-900 dark:text-white">
+                      <span className="shrink-0 font-black text-slate-900">
                         {money(item.amount)}
                       </span>
                     </div>
                   ))}
 
-                {/* Other Line Items */}
                 {financial.otherItems
                   .filter((item) => item.amount > 0)
                   .map((item) => (
                     <div
                       key={item.id}
-                      className="flex items-center justify-between rounded-xl bg-slate-50 p-3 dark:bg-slate-800/80"
+                      className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 p-3"
                     >
-                      <div>
-                        <p className="font-semibold text-slate-900 dark:text-white">
-                          📋 {item.title}
-                        </p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-slate-900">{item.title}</p>
+                        <p className="text-xs text-slate-500">
                           Due {formatDateLabel(item.dueDate)}
                         </p>
                       </div>
-                      <span className="font-black text-slate-900 dark:text-white">
+                      <span className="shrink-0 font-black text-slate-900">
                         {money(item.amount)}
                       </span>
                     </div>
                   ))}
 
-                {/* Implemented Late Fines */}
                 {financial.fineItems
                   .filter((item) => item.amount > 0)
                   .map((item) => (
                     <div
                       key={item.id}
-                      className="flex items-center justify-between rounded-xl border border-red-200 bg-red-50/70 p-3 dark:border-red-900/60 dark:bg-red-950/30"
+                      className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50/70 p-3"
                     >
-                      <div>
-                        <p className="font-semibold text-red-900 dark:text-red-200">
-                          ⚠️ {item.title}
+                      <div className="min-w-0">
+                        <p className="font-semibold text-red-900">
+                          Late Fine · {formatMonthYear(item.month)} ({formatShortBillRef(item.billNumber)})
                         </p>
-                        <p className="text-xs text-red-700 dark:text-red-300">
-                          {item.overdueDays} day{item.overdueDays === 1 ? "" : "s"} overdue @ Rs. 300/day
+                        <p className="text-xs text-red-700">
+                          {item.overdueDays} day{item.overdueDays === 1 ? "" : "s"} overdue @ Rs 300/day
                         </p>
                       </div>
-                      <span className="font-black text-red-700 dark:text-red-300">
+                      <span className="shrink-0 font-black text-red-700">
                         {money(item.amount)}
                       </span>
                     </div>
@@ -392,30 +368,27 @@ export default function ResidentDuesPopup({
               </div>
             </div>
 
-            {/* Action Buttons */}
-            <div className="mt-7 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-end">
+            <div className="mt-6 flex flex-col gap-2.5 sm:flex-row sm:justify-end">
               <button
                 type="button"
                 onClick={handleDismiss}
-                className="rounded-xl border border-slate-300 px-5 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 sm:w-auto"
+                className="order-3 min-h-[44px] w-full rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 sm:order-1 sm:w-auto"
               >
                 Remind Me Later
               </button>
-
               <Link
                 href="/resident-portal/bills"
                 onClick={handleDismiss}
-                className="rounded-xl border border-indigo-200 bg-indigo-50 px-5 py-3 text-center text-sm font-bold text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-900 dark:bg-indigo-950/60 dark:text-indigo-300 sm:w-auto"
+                className="order-2 inline-flex min-h-[44px] w-full items-center justify-center whitespace-nowrap rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-sm font-bold text-indigo-700 transition hover:bg-indigo-100 sm:w-auto"
               >
-                View Bills
+                View My Bills
               </Link>
-
               <Link
                 href="/resident-portal/payments"
                 onClick={handleDismiss}
-                className="rounded-xl bg-indigo-600 px-6 py-3 text-center text-sm font-bold text-white shadow-md shadow-indigo-600/20 transition hover:bg-indigo-700 sm:w-auto"
+                className="order-1 inline-flex min-h-[44px] w-full items-center justify-center whitespace-nowrap rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-indigo-700 sm:order-3 sm:w-auto"
               >
-                Pay Now / Submit Receipt →
+                Pay Now
               </Link>
             </div>
           </section>
