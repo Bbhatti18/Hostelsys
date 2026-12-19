@@ -60,20 +60,29 @@ export default function ResidentLoginPage() {
 
     setResetLoading(true);
     try {
-      const redirectUrl = `${window.location.origin}/resident-portal/change-password`;
-      const { error } = await supabase.auth.resetPasswordForEmail(targetEmail, {
-        redirectTo: redirectUrl,
+      const response = await fetch("/api/auth/forgot-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: targetEmail, portal: "resident" }),
       });
+      const payload = (await response.json().catch(() => null)) as {
+        message?: string;
+        error?: string;
+      } | null;
 
-      if (error) {
+      if (!response.ok) {
         setResetMessage({
           type: "error",
-          text: error.message || "Failed to send reset link. Please contact hostel administration.",
+          text:
+            payload?.error ||
+            "Failed to send reset link. Please contact hostel administration.",
         });
       } else {
         setResetMessage({
           type: "success",
-          text: "Password reset link sent! Please check your email inbox (and spam/junk folder).",
+          text:
+            payload?.message ||
+            "Password reset link sent! Please check your email inbox (and spam/junk folder).",
         });
       }
     } catch {

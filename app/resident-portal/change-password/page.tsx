@@ -33,12 +33,14 @@ export default function ResidentChangePasswordPage() {
             if (active) setError("This password link is invalid or has expired. Ask the hostel office for a new link.");
             return;
           }
+          window.history.replaceState(null, "", window.location.pathname);
         } else if (code) {
           const { error: codeError } = await supabase.auth.exchangeCodeForSession(code);
           if (codeError) {
             if (active) setError("This password link is invalid or has expired. Ask the hostel office for a new link.");
             return;
           }
+          window.history.replaceState(null, "", window.location.pathname);
         } else {
           const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
           const accessToken = hashParams.get("access_token");

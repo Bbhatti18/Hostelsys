@@ -49,6 +49,7 @@ const selfAuthenticatedApiPaths = new Set([
   // cookie-less POST with a 307 to /login, which surfaces as a 405.
   "/api/residents/create-login",
   "/api/residents/create-login/reset-password",
+  "/api/auth/forgot-password",
   "/api/meter-reading",
   "/api/meter-reading/config",
   "/api/maintenance/notify-completed",

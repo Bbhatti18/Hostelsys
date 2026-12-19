@@ -58,16 +58,27 @@ export default function AdminLoginPage() {
 
     setIsResettingPassword(true);
     try {
-      const { error } = await supabase.auth.resetPasswordForEmail(normalizedEmail, {
-        redirectTo: `${window.location.origin}/admin123/change-password`,
+      const response = await fetch("/api/auth/forgot-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: normalizedEmail, portal: "admin" }),
       });
+      const payload = (await response.json().catch(() => null)) as {
+        message?: string;
+        error?: string;
+      } | null;
 
-      if (error) {
-        setErrorMessage(error.message || "Unable to send the password reset email.");
+      if (!response.ok) {
+        setErrorMessage(
+          payload?.error || "Unable to send the password reset email.",
+        );
         return;
       }
 
-      setResetMessage("Password reset email sent. Please check your inbox.");
+      setResetMessage(
+        payload?.message ||
+          "Password reset email sent. Please check your inbox.",
+      );
     } catch {
       setErrorMessage("Unable to send the password reset email. Please try again.");
     } finally {

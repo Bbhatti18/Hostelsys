@@ -27,6 +27,7 @@ export default function AdminChangePasswordPage() {
           if (active) setError("This password setup link is invalid or has expired. Request a new password reset link.");
           return;
         }
+        window.history.replaceState(null, "", window.location.pathname);
       } else {
         const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
         const accessToken = hashParams.get("access_token");
