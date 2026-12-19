@@ -54,6 +54,7 @@ export default function PaymentFollowups({
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
   const [amounts, setAmounts] = useState<Record<string, string>>({});
+  const [includeFine, setIncludeFine] = useState(true);
   const [date, setDate] = useState("");
   const [reason, setReason] = useState("");
   const [ack, setAck] = useState(false);
@@ -112,8 +113,26 @@ export default function PaymentFollowups({
   const selected = rows.filter((r) => Number(amounts[r.bill_id]) > 0);
   const preview = (r: Obligation) =>
     paymentSubmissionPreview(Number(r.remaining), Number(r.pending), Number(amounts[r.bill_id]));
-  const partial = selected.some((r) => preview(r).requiresCommitment);
-  const total = roundMoney(selected.reduce((sum, r) => sum + Number(amounts[r.bill_id]), 0));
+  const selectedRent = selected.find((r) => r.purpose === "Rent") ?? null;
+  const selectedDeposit = selected.find((r) => r.purpose === "Security Deposit") ?? null;
+  const selectedRentFine = selectedRent
+    ? fineItems.find((f) => f.billId === selectedRent.bill_id && f.amount > 0) ?? null
+    : null;
+  const canBundleFine = Boolean(
+    against === "current" &&
+      selectedRent &&
+      selectedRentFine &&
+      Number(selectedRent.pending) === 0 &&
+      (!selectedDeposit || Number(selectedDeposit.pending) === 0) &&
+      Math.abs(Number(amounts[selectedRent.bill_id] || 0) - Number(selectedRent.available)) < 0.01 &&
+      (!selectedDeposit ||
+        Math.abs(Number(amounts[selectedDeposit.bill_id] || 0) - Number(selectedDeposit.available)) < 0.01),
+  );
+  const useLateFeeSubmission = canBundleFine && includeFine;
+  const bundledFineAmount = useLateFeeSubmission ? selectedRentFine?.amount ?? 0 : 0;
+  const partial = !useLateFeeSubmission && selected.some((r) => preview(r).requiresCommitment);
+  const baseTotal = roundMoney(selected.reduce((sum, r) => sum + Number(amounts[r.bill_id]), 0));
+  const total = roundMoney(baseTotal + bundledFineAmount);
   const request = rows.find((r) => r.bill_id === requestBill);
   const payable = rows.filter((r) => Number(r.remaining) > 0);
   const rents = payable.filter((r) => r.purpose === "Rent");
@@ -131,6 +150,7 @@ export default function PaymentFollowups({
   function choosePurpose(value: string, billId?: string, scrollToForm = false) {
     setResidentPurpose(value);
     setAgainst(value === "historical" ? "historical" : "current");
+    setIncludeFine(true);
     setAck(false);
     setError("");
     setMessage("");
@@ -299,9 +319,10 @@ export default function PaymentFollowups({
     const submittedLabel =
       against === "historical"
         ? historyPurpose
-        : selected
-            .map((r) => (r.purpose === "Rent" ? `Rent (${month(r.billing_month)})` : r.purpose))
-            .join(" + ");
+        : [
+            ...selected.map((r) => (r.purpose === "Rent" ? `Rent (${month(r.billing_month)})` : r.purpose)),
+            ...(useLateFeeSubmission && selectedRentFine ? [`Late Fine (${money(selectedRentFine.amount)})`] : []),
+          ].join(" + ");
 
     setBusy(true);
     try {
@@ -309,7 +330,15 @@ export default function PaymentFollowups({
       if (!data.session) throw new Error("Please sign in again.");
       const body = new FormData();
       body.set("admissionId", selected[0]?.admission_id || rows[0]?.admission_id || "");
-      if (against === "current") {
+      if (against === "current" && useLateFeeSubmission && selectedRent) {
+        body.set("rentBillId", selectedRent.bill_id);
+        body.set("rentBillingMonth", selectedRent.billing_month);
+        if (selectedDeposit) {
+          body.set("depositBillId", selectedDeposit.bill_id);
+        }
+        body.set("includeLateFee", "true");
+        body.set("includeRent", "true");
+      } else if (against === "current") {
         body.set(
           "obligationItems",
           JSON.stringify(
@@ -888,15 +917,21 @@ export default function PaymentFollowups({
                                 )}
 
                                 {(() => {
-                                  const matchingFine = fineItems.find((f) => f.billId === r.bill_id);
-                                  if (!matchingFine || matchingFine.amount <= 0) return null;
+                                  const matchingFine = fineItems.find((f) => f.billId === r.bill_id && f.amount > 0);
+                                  if (!matchingFine || r.purpose !== "Rent") return null;
+                                  const fullWithFine = roundMoney(maxAvail + matchingFine.amount);
+                                  const isFineBundledHere = includeFine && canBundleFine;
                                   return (
                                     <div className="mt-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900">
                                       <p className="font-bold">
-                                        Late Fine on this Bill: {money(matchingFine.amount)} ({matchingFine.overdueDays}d @ Rs 300/day)
+                                        Late Fine Included: {money(matchingFine.amount)} ({matchingFine.overdueDays}d @ Rs 300/day)
                                       </p>
                                       <p className="mt-0.5 text-red-700">
-                                        Total payable incl. fine: <strong>{money(roundMoney(maxAvail + matchingFine.amount))}</strong>. Upload your bill amount below; fines are handled via the office or{" "}
+                                        {isFineBundledHere
+                                          ? `Total shown below includes rent (${money(maxAvail)}) + late fine (${money(matchingFine.amount)}) = ${money(fullWithFine)}.`
+                                          : Number(r.pending) > 0
+                                            ? `A prior receipt is pending review. Total incl. fine is ${money(fullWithFine)}.`
+                                            : `Total incl. fine is ${money(fullWithFine)}. You can also request a waiver under `}{" "}
                                         <Link href="/resident-portal/bills?tab=waivers" className="font-bold underline">
                                           Fine Waiver
                                         </Link>
@@ -906,57 +941,88 @@ export default function PaymentFollowups({
                                   );
                                 })()}
 
-                                {maxAvail > 0 ? (
-                                  <>
-                                    <div className="mt-3 grid grid-cols-2 gap-2">
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setAmounts((a) => ({ ...a, [r.bill_id]: String(maxAvail) }))
-                                        }
-                                        className={`min-h-[38px] rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
-                                          isFull
-                                            ? "border-indigo-600 bg-indigo-600 text-white"
-                                            : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-                                        }`}
-                                      >
-                                        Pay Full ({money(maxAvail)})
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          if (isFull) {
-                                            setAmounts((a) => ({ ...a, [r.bill_id]: "" }));
-                                          }
-                                        }}
-                                        className={`min-h-[38px] rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
-                                          !isFull
-                                            ? "border-indigo-600 bg-indigo-50 text-indigo-800"
-                                            : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-                                        }`}
-                                      >
-                                        Custom / Partial
-                                      </button>
-                                    </div>
-                                    <label className="mt-3 block text-xs font-semibold text-slate-700">
-                                      Amount You Paid (PKR)
-                                      <input
-                                        required
-                                        className="mt-1 block min-h-[46px] w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base font-bold text-slate-900 outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100"
-                                        type="number"
-                                        inputMode="decimal"
-                                        min="0.01"
-                                        step="0.01"
-                                        max={maxAvail}
-                                        placeholder="Enter amount"
-                                        value={amounts[r.bill_id] || ""}
-                                        onChange={(e) =>
-                                          setAmounts((a) => ({ ...a, [r.bill_id]: e.target.value }))
-                                        }
-                                      />
-                                    </label>
-                                  </>
-                                ) : (
+                                {maxAvail > 0 ? (() => {
+                                  const matchingFine =
+                                    r.purpose === "Rent"
+                                      ? fineItems.find((f) => f.billId === r.bill_id && f.amount > 0) ?? null
+                                      : null;
+                                  const fineAllowed = Boolean(matchingFine && Number(r.pending) === 0 && (!selectedDeposit || Number(selectedDeposit.pending) === 0));
+                                  const isFullWithFine = Boolean(fineAllowed && includeFine && isFull);
+                                  const fullInclFineAmount = matchingFine ? roundMoney(maxAvail + matchingFine.amount) : maxAvail;
+                                  const displayInputValue = isFullWithFine
+                                    ? String(fullInclFineAmount)
+                                    : amounts[r.bill_id] || "";
+                                  return (
+                                    <>
+                                      <div className="mt-3 grid grid-cols-2 gap-2">
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setAmounts((a) => ({ ...a, [r.bill_id]: String(maxAvail) }));
+                                            if (fineAllowed) setIncludeFine(true);
+                                          }}
+                                          className={`min-h-[38px] rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                                            (fineAllowed ? isFullWithFine : isFull)
+                                              ? "border-indigo-600 bg-indigo-600 text-white"
+                                              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                                          }`}
+                                        >
+                                          {fineAllowed
+                                            ? `Pay Full (${money(fullInclFineAmount)})`
+                                            : `Pay Full (${money(maxAvail)})`}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            if (fineAllowed) {
+                                              setIncludeFine(false);
+                                              setAmounts((a) => ({ ...a, [r.bill_id]: String(maxAvail) }));
+                                            } else if (isFull) {
+                                              setAmounts((a) => ({ ...a, [r.bill_id]: "" }));
+                                            }
+                                          }}
+                                          className={`min-h-[38px] rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                                            (fineAllowed ? !includeFine || !isFull : !isFull)
+                                              ? "border-indigo-600 bg-indigo-50 text-indigo-800"
+                                              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                                          }`}
+                                        >
+                                          {fineAllowed ? "Bill Only / Partial" : "Custom / Partial"}
+                                        </button>
+                                      </div>
+                                      <label className="mt-3 block text-xs font-semibold text-slate-700">
+                                        {isFullWithFine
+                                          ? "Amount You Paid (PKR — Incl. Fine)"
+                                          : "Amount You Paid (PKR)"}
+                                        <input
+                                          required
+                                          readOnly={isFullWithFine}
+                                          className={`mt-1 block min-h-[46px] w-full rounded-xl border px-3.5 py-2.5 text-base font-bold outline-none ${
+                                            isFullWithFine
+                                              ? "border-red-200 bg-red-50/60 text-red-800"
+                                              : "border-slate-300 bg-white text-slate-900 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100"
+                                          }`}
+                                          type="number"
+                                          inputMode="decimal"
+                                          min="0.01"
+                                          step="0.01"
+                                          max={isFullWithFine ? fullInclFineAmount : maxAvail}
+                                          placeholder="Enter amount"
+                                          value={displayInputValue}
+                                          onChange={(e) => {
+                                            if (isFullWithFine) return;
+                                            setAmounts((a) => ({ ...a, [r.bill_id]: e.target.value }));
+                                          }}
+                                        />
+                                        {isFullWithFine && matchingFine && (
+                                          <span className="mt-1 block text-[11px] font-medium text-slate-600">
+                                            Rent {money(maxAvail)} + Late Fine {money(matchingFine.amount)} ({matchingFine.overdueDays}d @ Rs 300/day). Tap &ldquo;Bill Only / Partial&rdquo; to enter a different amount without the fine.
+                                          </span>
+                                        )}
+                                      </label>
+                                    </>
+                                  );
+                                })() : (
                                   <p className="mt-2 text-xs font-medium text-amber-800">
                                     Your receipt is already under staff review.
                                   </p>
@@ -966,10 +1032,17 @@ export default function PaymentFollowups({
                           })}
                         </div>
 
-                        <div className="flex items-center justify-between gap-3 rounded-xl bg-slate-900 px-4 py-3 text-white">
-                          <span className="text-sm font-medium text-slate-300">
-                            Total Submitting Now
-                          </span>
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-900 px-4 py-3 text-white">
+                          <div>
+                            <span className="block text-sm font-medium text-slate-300">
+                              Total Submitting Now
+                            </span>
+                            {bundledFineAmount > 0 && (
+                              <span className="block text-[11px] text-red-300">
+                                Bills {money(baseTotal)} + Late Fine {money(bundledFineAmount)}
+                              </span>
+                            )}
+                          </div>
                           <span className="text-lg font-black">{money(total)}</span>
                         </div>
 

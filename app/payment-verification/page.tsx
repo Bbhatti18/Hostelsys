@@ -47,7 +47,7 @@ type PaymentReceipt = {
   notes: string | null;
   remarks: string | null;
   payment_id?: string | null;
-  late_fee_payment_allocations?: { payment_id: string }[];
+  late_fee_payment_allocations?: { payment_id: string; amount?: number }[];
   created_at: string;
 };
 
@@ -234,7 +234,7 @@ export default function PaymentVerificationPage() {
       followupsResult,
       correctionsResult,
     ] = await Promise.all([
-      readDashboardRows(supabase.from("payment_receipts").select("*,late_fee_payment_allocations(payment_id)").order("created_at", { ascending: false }).order("id")),
+      readDashboardRows(supabase.from("payment_receipts").select("*,late_fee_payment_allocations(payment_id,amount)").order("created_at", { ascending: false }).order("id")),
       supabase.from("residents").select("*").neq("status", "Archived"),
       readDashboardRows(supabase.from("bills").select("*").order("id")),
       readDashboardRows(supabase.from("payments").select("id,resident_id,bill_id,amount,payment_status").order("id")),
@@ -598,6 +598,11 @@ export default function PaymentVerificationPage() {
 
                         <td className="px-3 py-3 text-sm font-semibold text-slate-900">
                           {money(receipt.amount)}
+                          {receipt.late_fee_payment_allocations?.some((item) => Number(item.amount || 0) > 0) && (
+                            <p className="mt-0.5 text-[11px] font-bold text-red-700">
+                              Incl. Fine: {money(receipt.late_fee_payment_allocations.reduce((sum, item) => sum + Number(item.amount || 0), 0))}
+                            </p>
+                          )}
                         </td>
 
                         <td className="px-3 py-3 text-sm text-slate-700">
