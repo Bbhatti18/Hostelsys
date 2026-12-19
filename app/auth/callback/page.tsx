@@ -28,6 +28,8 @@ export default function AuthCallbackPage() {
         }
 
         const type = searchParams.get("type") || hashParams.get("type");
+        const nextParam = searchParams.get("next") || "";
+        const safeNext = nextParam.startsWith("/") && !nextParam.startsWith("//") ? nextParam : "";
         const tokenHash = searchParams.get("token_hash");
         const code = searchParams.get("code");
         const accessToken = hashParams.get("access_token");
@@ -48,13 +50,30 @@ export default function AuthCallbackPage() {
               return;
             }
           } else if (accessToken && refreshToken) {
-            await supabase.auth.setSession({ access_token: accessToken, refresh_token: refreshToken });
+            const { error: sessionError } = await supabase.auth.setSession({
+              access_token: accessToken,
+              refresh_token: refreshToken,
+            });
+            if (sessionError) {
+              if (active) {
+                setErrorMessage("This password reset link is invalid or has expired. Please request a new one.");
+                setStatusMessage("");
+              }
+              return;
+            }
           } else if (code) {
-            await supabase.auth.exchangeCodeForSession(code);
+            const { error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
+            if (exchangeError) {
+              if (active) {
+                setErrorMessage("This password reset link is invalid or has expired. Please request a new one.");
+                setStatusMessage("");
+              }
+              return;
+            }
           }
 
           if (active) {
-            router.replace("/resident-portal/change-password");
+            router.replace(safeNext || "/resident-portal/change-password");
           }
           return;
         }
@@ -76,7 +95,7 @@ export default function AuthCallbackPage() {
         // 3. Verify authenticated user and route appropriately
         const { data: authData } = await supabase.auth.getUser();
         if (authData?.user) {
-          router.replace("/resident-portal");
+          router.replace(safeNext || "/resident-portal");
         } else {
           router.replace("/login");
         }

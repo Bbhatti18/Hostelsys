@@ -60,7 +60,7 @@ export default function ResidentLoginPage() {
 
     setResetLoading(true);
     try {
-      const redirectUrl = `${window.location.origin}/auth/callback?next=/resident-portal/change-password`;
+      const redirectUrl = `${window.location.origin}/resident-portal/change-password`;
       const { error } = await supabase.auth.resetPasswordForEmail(targetEmail, {
         redirectTo: redirectUrl,
       });
