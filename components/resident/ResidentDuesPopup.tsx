@@ -61,7 +61,6 @@ export default function ResidentDuesPopup({
   fineWaivers?: FineWaiverSummary[];
 }) {
   const [isOpen, setIsOpen] = useState(false);
-  const [acknowledged, setAcknowledged] = useState(false);
 
   const todayStr = useMemo(() => {
     return new Intl.DateTimeFormat("en-CA", {
@@ -96,7 +95,6 @@ export default function ResidentDuesPopup({
     }
     const alreadySeen = window.sessionStorage.getItem(sessionKey);
     if (alreadySeen === "acknowledged") {
-      setAcknowledged(true);
       setIsOpen(false);
     } else {
       setIsOpen(true);
@@ -105,75 +103,16 @@ export default function ResidentDuesPopup({
 
   function handleDismiss() {
     window.sessionStorage.setItem(sessionKey, "acknowledged");
-    setAcknowledged(true);
     setIsOpen(false);
   }
 
-  if (!hasDues) return null;
+  if (!hasDues || !isOpen) return null;
 
   return (
-    <>
-      {!isOpen && acknowledged && (
-        <div
-          role="status"
-          className={`mx-auto mb-4 flex max-w-6xl flex-col gap-3 rounded-2xl border p-3.5 shadow-2xs sm:flex-row sm:items-center sm:justify-between sm:px-5 ${
-            isOverdue
-              ? "border-red-300 bg-red-50 text-red-900"
-              : isDueToday
-                ? "border-amber-300 bg-amber-50 text-amber-900"
-                : "border-blue-300 bg-blue-50 text-blue-900"
-          }`}
-        >
-          <div className="flex items-center gap-3">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white text-base shadow-2xs">
-              {isOverdue ? "⚠️" : isDueToday ? "⏰" : "📅"}
-            </span>
-            <div>
-              <p className="text-sm font-bold">
-                {isOverdue
-                  ? "Overdue Payment"
-                  : isDueToday
-                    ? "Payment Due Today"
-                    : "Upcoming Due"}
-                : <span className="ml-1 text-base font-black">{money(totalOutstanding)}</span>
-              </p>
-              <p className="text-xs opacity-90">
-                Deadline: {formatDateLabel(paymentDeadline)}
-                {daysDiff !== null && (
-                  <span className="ml-1 font-semibold">
-                    ({daysDiff < 0
-                      ? `${Math.abs(daysDiff)}d overdue`
-                      : daysDiff === 0
-                        ? "Due today"
-                        : `In ${daysDiff}d`})
-                  </span>
-                )}
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setIsOpen(true)}
-              className="rounded-xl border border-current/40 bg-white/60 px-3 py-2 text-xs font-bold transition hover:bg-white"
-            >
-              Details
-            </button>
-            <Link
-              href="/resident-portal/payments"
-              className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-2xs transition hover:bg-indigo-700"
-            >
-              Pay Now
-            </Link>
-          </div>
-        </div>
-      )}
-
-      {isOpen && (
-        <div
-          role="presentation"
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/70 p-0 backdrop-blur-xs sm:items-center sm:p-4"
-        >
+    <div
+      role="presentation"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/70 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+    >
           <section
             role="dialog"
             aria-modal="true"
@@ -393,7 +332,5 @@ export default function ResidentDuesPopup({
             </div>
           </section>
         </div>
-      )}
-    </>
   );
 }

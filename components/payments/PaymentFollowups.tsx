@@ -117,19 +117,24 @@ export default function PaymentFollowups({ staff = false, tasks = false, onSubmi
         {message && <p role="status" className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-medium text-emerald-700">{message}</p>}
         <label className="block text-sm font-semibold text-slate-800">
           What are you paying for?
-          <select
-            className="mt-2 block min-h-[46px] w-full truncate rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 pr-9 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100"
-            value={residentPurpose}
-            disabled={busy}
-            onChange={e=>choosePurpose(e.target.value)}
-          >
-            <option value="">-- Select a bill or option --</option>
-            {rents.map(r=><option key={'rent:'+r.bill_id} value={'rent:'+r.bill_id} disabled={Number(r.available)<=0}>Rent · {shortMonth(r.billing_month)} — {money(r.available)}{Number(r.available)<=0?' (Pending Review)':''}</option>)}
-            {!!deposits.length && <option value="deposit">Security Deposit — {money(deposits[0].available)}</option>}
-            {rents.filter(r=>Number(r.available)>0).map(r=>{const d=deposits.find(d=>d.admission_id===r.admission_id&&Number(d.available)>0);return d?<option key={'combined:'+r.bill_id} value={'combined:'+r.bill_id+':'+d.bill_id}>Rent ({shortMonth(r.billing_month)}) + Deposit — {money(Number(r.available)+Number(d.available))}</option>:null;})}
-            <option value="historical">Previous / Past Payment Receipt</option>
-            {payable.filter(r=>!['Rent','Security Deposit'].includes(r.purpose)).map(r=><option value={'bill:'+r.bill_id} key={r.bill_id} disabled={Number(r.available)<=0}>{r.purpose} · {shortMonth(r.billing_month)} — {money(r.available)}{Number(r.available)<=0?' (Pending Review)':''}</option>)}
-          </select>
+          <div className="relative mt-2">
+            <select
+              className="block min-h-[46px] w-full appearance-none rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 pr-10 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100"
+              value={residentPurpose}
+              disabled={busy}
+              onChange={e=>choosePurpose(e.target.value)}
+            >
+              <option value="">-- Select a bill or option --</option>
+              {rents.map(r=><option key={'rent:'+r.bill_id} value={'rent:'+r.bill_id} disabled={Number(r.available)<=0}>Rent · {shortMonth(r.billing_month)} — {money(r.available)}{Number(r.available)<=0?' (Pending Review)':''}</option>)}
+              {!!deposits.length && <option value="deposit">Security Deposit — {money(deposits[0].available)}</option>}
+              {rents.filter(r=>Number(r.available)>0).map(r=>{const d=deposits.find(d=>d.admission_id===r.admission_id&&Number(d.available)>0);return d?<option key={'combined:'+r.bill_id} value={'combined:'+r.bill_id+':'+d.bill_id}>Rent ({shortMonth(r.billing_month)}) + Deposit — {money(Number(r.available)+Number(d.available))}</option>:null;})}
+              <option value="historical">Previous / Past Payment Receipt</option>
+              {payable.filter(r=>!['Rent','Security Deposit'].includes(r.purpose)).map(r=><option value={'bill:'+r.bill_id} key={r.bill_id} disabled={Number(r.available)<=0}>{r.purpose} · {shortMonth(r.billing_month)} — {money(r.available)}{Number(r.available)<=0?' (Pending Review)':''}</option>)}
+            </select>
+            <svg className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+              <path strokeLinecap="round" strokeLinejoin="round" d="m6 9 6 6 6-6" />
+            </svg>
+          </div>
         </label>
         {residentPurpose && <form key={formVersion} className="mt-5 space-y-5" onSubmit={e=>{e.preventDefault();void submit();}}>
           <fieldset disabled={busy} className="space-y-5">

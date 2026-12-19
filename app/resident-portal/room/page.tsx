@@ -92,7 +92,9 @@ export default function ResidentRoomPage() {
                   Room Number
                 </span>
                 <p className="mt-1.5 text-2xl font-black text-slate-900 sm:text-3xl">{roomNumber}</p>
-                <p className="mt-1 text-xs text-slate-500">{roomType}</p>
+                <p className="mt-1 text-xs text-slate-500">
+                  {roomType.toLowerCase() === roomNumber.toLowerCase() ? "Allocated Room" : roomType}
+                </p>
               </div>
 
               <div className="rounded-2xl border border-emerald-100 bg-gradient-to-br from-emerald-50/70 to-white p-4 shadow-2xs sm:p-5">
