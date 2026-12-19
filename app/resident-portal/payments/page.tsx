@@ -267,6 +267,7 @@ export default function ResidentPaymentsPage() {
         {/* TAB 1: Guided 2-Step Payment Flow */}
         {activeTab === "pay" && (
           <PaymentFollowups
+            fineItems={financial.fineItems}
             onSubmitted={loadData}
             onGoToHistory={() => {
               setActiveTab("history");

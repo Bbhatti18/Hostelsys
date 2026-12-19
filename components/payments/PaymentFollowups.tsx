@@ -4,6 +4,8 @@ import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import { roundMoney } from "@/lib/financialMath";
 import { paymentSubmissionPreview } from "@/lib/paymentSubmissionPreview";
+import type { FineLineItem } from "@/lib/residentFinancialSummary";
+import { formatMonthYear, formatShortBillRef, formatShortDate } from "@/lib/residentPortalLabels";
 
 type Followup = { id: string; receipt_id: string | null; kind: string; amount: number; due_date: string; note: string; status: string; receipt_status: string | null };
 type Obligation = { bill_id: string; admission_id: string; resident: string; purpose: string; billing_month: string;
@@ -32,6 +34,7 @@ export default function PaymentFollowups({
   tasks = false,
   onSubmitted,
   onGoToHistory,
+  fineItems = [],
   additionalPaymentForm,
   onSelectAdditional,
 }: {
@@ -39,6 +42,7 @@ export default function PaymentFollowups({
   tasks?: boolean;
   onSubmitted?: () => Promise<void>;
   onGoToHistory?: () => void;
+  fineItems?: FineLineItem[];
   additionalPaymentForm?: ReactNode;
   onSelectAdditional?: () => void;
 }) {
@@ -605,15 +609,28 @@ export default function PaymentFollowups({
                   {combinedOptions.map(({ rent, deposit }) => {
                     const value = `combined:${rent.bill_id}:${deposit.bill_id}`;
                     const sum = roundMoney(Number(rent.available) + Number(deposit.available));
+                    const rentFine = fineItems.find((f) => f.billId === rent.bill_id);
+                    const fineAmt = rentFine && rentFine.amount > 0 ? rentFine.amount : 0;
+                    const sumWithFine = roundMoney(sum + fineAmt);
                     return (
                       <PickerCard
                         key={value}
                         selected={residentPurpose === value}
-                        badge="1 Transfer · Best"
-                        badgeClass="bg-indigo-100 text-indigo-700"
+                        badge={
+                          fineAmt > 0
+                            ? `+ ${money(fineAmt)} Fine (${rentFine?.overdueDays}d)`
+                            : "1 Transfer · Best"
+                        }
+                        badgeClass={fineAmt > 0 ? "bg-red-100 text-red-700" : "bg-indigo-100 text-indigo-700"}
                         title={`Rent (${month(rent.billing_month)}) + Security Deposit`}
-                        subtitle="Pay both together with a single bank slip or receipt"
-                        amount={money(sum)}
+                        subtitle={
+                          fineAmt > 0
+                            ? `Rent ${money(Number(rent.available))} + Deposit ${money(Number(deposit.available))} + Late Fine ${money(fineAmt)}`
+                            : "Pay both together with a single bank slip or receipt"
+                        }
+                        amount={money(sumWithFine)}
+                        amountNote={fineAmt > 0 ? `Bill: ${money(sum)}` : undefined}
+                        amountTone={fineAmt > 0 ? "danger" : "default"}
                         onClick={() => choosePurpose(value, undefined, true)}
                       />
                     );
@@ -623,22 +640,47 @@ export default function PaymentFollowups({
                   {rents.map((r) => {
                     const value = `rent:${r.bill_id}`;
                     const pendingReview = Number(r.available) <= 0;
+                    const rentFine = fineItems.find((f) => f.billId === r.bill_id);
+                    const fineAmt = rentFine && rentFine.amount > 0 ? rentFine.amount : 0;
+                    const fineWaived = Boolean(rentFine && rentFine.accruedAmount > 0 && rentFine.amount === 0);
+                    const baseAmt = pendingReview ? Number(r.remaining) : Number(r.available);
+                    const displayTotal = roundMoney(baseAmt + fineAmt);
                     return (
                       <PickerCard
                         key={value}
                         selected={residentPurpose === value}
                         disabled={pendingReview}
-                        badge={pendingReview ? "Pending Review" : Number(r.pending) > 0 ? "Part Under Review" : undefined}
-                        badgeClass="bg-amber-100 text-amber-800"
+                        badge={
+                          pendingReview
+                            ? "Pending Review"
+                            : fineAmt > 0
+                              ? `+ ${money(fineAmt)} Fine (${rentFine?.overdueDays}d)`
+                              : fineWaived
+                                ? "Fine Waived"
+                                : Number(r.pending) > 0
+                                  ? "Part Under Review"
+                                  : undefined
+                        }
+                        badgeClass={
+                          pendingReview || (!fineAmt && !fineWaived && Number(r.pending) > 0)
+                            ? "bg-amber-100 text-amber-800"
+                            : fineAmt > 0
+                              ? "bg-red-100 text-red-700"
+                              : "bg-emerald-100 text-emerald-700"
+                        }
                         title={`Monthly Rent · ${month(r.billing_month)}`}
                         subtitle={
                           pendingReview
                             ? `Receipt of ${money(r.pending)} is awaiting staff verification`
-                            : Number(r.pending) > 0
-                              ? `Balance ${money(r.remaining)} (${money(r.pending)} already under review)`
-                              : "Monthly room rent & utilities"
+                            : fineAmt > 0
+                              ? `Rent ${money(baseAmt)} + Late Fine ${money(fineAmt)} (${rentFine?.overdueDays}d @ Rs 300/day)`
+                              : Number(r.pending) > 0
+                                ? `Balance ${money(r.remaining)} (${money(r.pending)} already under review)`
+                                : "Monthly room rent & utilities"
                         }
-                        amount={pendingReview ? money(r.remaining) : money(r.available)}
+                        amount={money(displayTotal)}
+                        amountNote={fineAmt > 0 ? `Rent: ${money(baseAmt)}` : undefined}
+                        amountTone={fineAmt > 0 ? "danger" : "default"}
                         onClick={() => choosePurpose(value, r.bill_id, true)}
                       />
                     );
@@ -703,13 +745,72 @@ export default function PaymentFollowups({
                 </div>
               )}
 
-              <p className="mt-4 text-xs text-slate-500">
-                Note: Late fines (Rs 300/day) are tracked separately on{" "}
-                <Link href="/resident-portal/bills" className="font-semibold text-indigo-700 underline">
-                  My Bills &amp; Fines
-                </Link>{" "}
-                where you can also request a waiver.
-              </p>
+              {fineItems.length > 0 && (
+                <div className="mt-4 rounded-2xl border border-red-200 bg-red-50/70 p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-extrabold text-red-900">
+                        ⚠️ Late Fines Implemented ({money(roundMoney(fineItems.reduce((sum, f) => sum + f.amount, 0)))})
+                      </h3>
+                      <p className="mt-0.5 text-xs text-red-700">
+                        Rs 300/day overdue fine applies to unpaid rent bills after the due date.
+                      </p>
+                    </div>
+                    <Link
+                      href="/resident-portal/bills?tab=waivers"
+                      className="inline-flex min-h-[34px] shrink-0 items-center justify-center rounded-xl bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-700"
+                    >
+                      Request Waiver
+                    </Link>
+                  </div>
+
+                  <div className="mt-3 space-y-2">
+                    {fineItems.map((fine) => (
+                      <div
+                        key={fine.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-100 bg-white px-3 py-2.5 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-bold text-slate-900">
+                            {formatMonthYear(fine.month)} ({formatShortBillRef(fine.billNumber)})
+                          </p>
+                          <p className="mt-0.5 text-slate-600">
+                            Due {formatShortDate(fine.dueDate)} · {fine.overdueDays} day
+                            {fine.overdueDays === 1 ? "" : "s"} overdue × Rs 300/day
+                            {fine.waivedAmount > 0 ? ` · Waived: ${money(fine.waivedAmount)}` : ""}
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <p className={`text-sm font-black ${fine.amount > 0 ? "text-red-700" : "text-emerald-700"}`}>
+                            {money(fine.amount)}
+                          </p>
+                          <span
+                            className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              fine.amount === 0
+                                ? "bg-emerald-100 text-emerald-700"
+                                : fine.status === "Partially Waived"
+                                  ? "bg-blue-100 text-blue-700"
+                                  : "bg-red-100 text-red-700"
+                            }`}
+                          >
+                            {fine.status}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {fineItems.length === 0 && (
+                <p className="mt-4 text-xs text-slate-500">
+                  No late fines are currently imposed on your account. View full bill details in{" "}
+                  <Link href="/resident-portal/bills" className="font-semibold text-indigo-700 underline">
+                    My Bills &amp; Fines
+                  </Link>
+                  .
+                </p>
+              )}
             </section>
 
             {/* Step 2: Amount, Method Pills, Slip Upload & Preview */}
@@ -785,6 +886,25 @@ export default function PaymentFollowups({
                                     {money(r.pending)} is already awaiting staff review. Remaining available: {money(maxAvail)}.
                                   </p>
                                 )}
+
+                                {(() => {
+                                  const matchingFine = fineItems.find((f) => f.billId === r.bill_id);
+                                  if (!matchingFine || matchingFine.amount <= 0) return null;
+                                  return (
+                                    <div className="mt-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900">
+                                      <p className="font-bold">
+                                        Late Fine on this Bill: {money(matchingFine.amount)} ({matchingFine.overdueDays}d @ Rs 300/day)
+                                      </p>
+                                      <p className="mt-0.5 text-red-700">
+                                        Total payable incl. fine: <strong>{money(roundMoney(maxAvail + matchingFine.amount))}</strong>. Upload your bill amount below; fines are handled via the office or{" "}
+                                        <Link href="/resident-portal/bills?tab=waivers" className="font-bold underline">
+                                          Fine Waiver
+                                        </Link>
+                                        .
+                                      </p>
+                                    </div>
+                                  );
+                                })()}
 
                                 {maxAvail > 0 ? (
                                   <>
@@ -1368,6 +1488,8 @@ function PickerCard({
   title,
   subtitle,
   amount,
+  amountNote,
+  amountTone = "default",
   onClick,
 }: {
   selected: boolean;
@@ -1378,6 +1500,8 @@ function PickerCard({
   title: string;
   subtitle: string;
   amount: string;
+  amountNote?: string;
+  amountTone?: "default" | "danger";
   onClick: () => void;
 }) {
   return (
@@ -1422,13 +1546,26 @@ function PickerCard({
         </div>
       </div>
 
-      <span
-        className={`shrink-0 text-right text-sm font-black sm:text-base ${
-          disabled ? "text-slate-400" : muted ? "text-xs font-bold text-indigo-700" : "text-slate-900"
-        }`}
-      >
-        {amount}
-      </span>
+      <div className="shrink-0 text-right">
+        <span
+          className={`block text-sm font-black sm:text-base ${
+            disabled
+              ? "text-slate-400"
+              : amountTone === "danger"
+                ? "text-red-700"
+                : muted
+                  ? "text-xs font-bold text-indigo-700"
+                  : "text-slate-900"
+          }`}
+        >
+          {amount}
+        </span>
+        {amountNote && (
+          <span className="block text-[10px] font-semibold text-slate-500">
+            {amountNote}
+          </span>
+        )}
+      </div>
     </button>
   );
 }

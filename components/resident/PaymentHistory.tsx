@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { buildResidentFinancialSummary, type FinancialRow, type FineWaiverSummary } from "@/lib/residentFinancialSummary";
@@ -159,6 +160,26 @@ export default function PaymentHistory({
               </button>
             )}
           </article>
+        </div>
+      )}
+
+      {financial.fineDue > 0 && (
+        <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-red-900 shadow-2xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm font-bold">
+            <span>⚠️ Late Fines Due: {money(financial.fineDue)}</span>
+            <Link
+              href="/resident-portal/bills?tab=waivers"
+              className="rounded-lg bg-red-600 px-3 py-1 text-xs font-bold text-white hover:bg-red-700"
+            >
+              View / Request Waiver
+            </Link>
+          </div>
+          <p className="mt-1 text-xs text-red-700">
+            {financial.fineItems
+              .filter((f) => f.amount > 0)
+              .map((f) => `${formatShortBillRef(f.billNumber)} (${f.overdueDays}d: ${money(f.amount)})`)
+              .join(" · ")}
+          </p>
         </div>
       )}
 
