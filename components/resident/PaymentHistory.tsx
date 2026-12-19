@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
-import { buildResidentFinancialSummary, type FinancialRow } from "@/lib/residentFinancialSummary";
+import { buildResidentFinancialSummary, type FinancialRow, type FineWaiverSummary } from "@/lib/residentFinancialSummary";
 import {
   buildResidentPaymentHistory,
   type ResidentPaymentHistoryEntry,
@@ -38,6 +38,7 @@ export default function PaymentHistory({
   bills,
   payments,
   receipts,
+  fineWaivers = [],
   onViewFinancialSummary,
   compact = false,
 }: {
@@ -47,6 +48,7 @@ export default function PaymentHistory({
   bills: FinancialRow[];
   payments: FinancialRow[];
   receipts: FinancialRow[];
+  fineWaivers?: FineWaiverSummary[];
   onViewFinancialSummary?: () => void;
   compact?: boolean;
 }) {
@@ -55,8 +57,8 @@ export default function PaymentHistory({
     [bills, payments, receipts],
   );
   const financial = useMemo(
-    () => buildResidentFinancialSummary({ admission, room, bed, bills, payments }),
-    [admission, bed, bills, payments, room],
+    () => buildResidentFinancialSummary({ admission, room, bed, bills, payments, fineWaivers }),
+    [admission, bed, bills, fineWaivers, payments, room],
   );
   const pendingAmount = useMemo(
     () =>
@@ -137,11 +139,16 @@ export default function PaymentHistory({
           />
           <article className="rounded-2xl border border-indigo-200 bg-indigo-50/80 p-4 shadow-2xs">
             <p className="text-xs font-bold uppercase tracking-wide text-indigo-700">
-              Balance Due
+              {financial.fineDue > 0 ? "Total Balance (Incl. Fines)" : "Total Balance Due"}
             </p>
             <p className="mt-1.5 text-xl font-black text-indigo-950 sm:text-2xl">
-              {money(financial.totalOutstanding)}
+              {money(financial.totalOutstandingWithFines)}
             </p>
+            {financial.fineDue > 0 && (
+              <p className="mt-0.5 text-[11px] font-semibold text-red-700">
+                Includes {money(financial.fineDue)} late fines
+              </p>
+            )}
             {onViewFinancialSummary && (
               <button
                 type="button"
@@ -265,7 +272,9 @@ export default function PaymentHistory({
                         {entry.paymentType}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3.5 text-xs font-medium text-slate-600">
-                        {cleanRef(entry.billReference)}
+                        {cleanRef(entry.billReference) === entry.paymentType
+                          ? "Combined Bills"
+                          : cleanRef(entry.billReference)}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3.5 text-sm font-bold text-slate-900">
                         {money(entry.amount)}

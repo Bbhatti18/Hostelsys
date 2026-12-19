@@ -436,16 +436,16 @@ export default function PaymentFollowups({
         {/* Progress Stepper */}
         <div className="grid grid-cols-3 gap-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-2xs sm:px-5 sm:py-3.5">
           {[
-            { num: 1, title: "Pick Bill" },
-            { num: 2, title: "Upload Slip" },
-            { num: 3, title: "Done" },
+            { num: 1, title: "Pick Bill", mobileTitle: "Bill" },
+            { num: 2, title: "Upload Slip", mobileTitle: "Upload" },
+            { num: 3, title: "Done", mobileTitle: "Done" },
           ].map((step) => {
             const done = currentStep > step.num;
             const active = currentStep === step.num;
             return (
-              <div key={step.num} className="flex items-center justify-center gap-2 sm:justify-start">
+              <div key={step.num} className="flex items-center justify-center gap-1.5 sm:justify-start sm:gap-2">
                 <span
-                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-black transition ${
+                  className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-black transition sm:h-7 sm:w-7 ${
                     done
                       ? "bg-emerald-600 text-white"
                       : active
@@ -456,11 +456,12 @@ export default function PaymentFollowups({
                   {done ? "✓" : step.num}
                 </span>
                 <span
-                  className={`text-xs font-bold sm:text-sm ${
+                  className={`whitespace-nowrap text-xs font-bold sm:text-sm ${
                     done ? "text-emerald-700" : active ? "text-slate-900" : "text-slate-400"
                   }`}
                 >
-                  {step.title}
+                  <span className="sm:hidden">{step.mobileTitle}</span>
+                  <span className="hidden sm:inline">{step.title}</span>
                 </span>
               </div>
             );
@@ -1002,7 +1003,7 @@ export default function PaymentFollowups({
                       Transaction / Reference No.{" "}
                       <span className="text-xs font-normal text-slate-500">(optional)</span>
                       <input
-                        placeholder="e.g. Bank TID, IBFT #, or deposit slip number"
+                        placeholder="e.g. Bank TID or slip #"
                         className="mt-1.5 block min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-normal outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100"
                         value={reference}
                         onChange={(e) => setReference(e.target.value)}

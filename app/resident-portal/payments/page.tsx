@@ -253,14 +253,14 @@ export default function ResidentPaymentsPage() {
             role="tab"
             aria-selected={activeTab === "history"}
             onClick={() => setActiveTab("history")}
-            className={`min-h-[44px] rounded-xl px-3 py-2 text-sm font-bold transition ${
+            className={`min-h-[44px] whitespace-nowrap rounded-xl px-3 py-2 text-sm font-bold transition ${
               activeTab === "history"
                 ? "bg-white text-indigo-700 shadow-xs ring-1 ring-slate-200"
                 : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            History &amp; Receipts
-            {historyCount > 0 ? ` (${historyCount})` : ""}
+            <span className="sm:hidden">Receipts{historyCount > 0 ? ` (${historyCount})` : ""}</span>
+            <span className="hidden sm:inline">History &amp; Receipts{historyCount > 0 ? ` (${historyCount})` : ""}</span>
           </button>
         </div>
 
@@ -285,6 +285,7 @@ export default function ResidentPaymentsPage() {
               bills={bills}
               payments={payments}
               receipts={receipts}
+              fineWaivers={fineWaivers}
             />
             <HistoricalEvidence />
           </div>

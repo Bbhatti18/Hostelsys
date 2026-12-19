@@ -344,15 +344,13 @@ export default function ResidentPortalPage() {
               <h1 className="mt-1 text-xl font-bold text-slate-900 sm:text-2xl">
                 Welcome, {residentName(resident)}
               </h1>
-              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600 sm:text-sm">
-                <span>
+              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-600 sm:text-sm">
+                <span className="rounded-lg bg-slate-100 px-2 py-0.5">
                   Room: <strong className="text-slate-900">{roomName(room)}</strong>
                 </span>
-                <span className="text-slate-300">•</span>
-                <span>
+                <span className="rounded-lg bg-slate-100 px-2 py-0.5">
                   Bed: <strong className="text-slate-900">{bedName(bed)}</strong>
                 </span>
-                <span className="text-slate-300">•</span>
                 <span
                   className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                     hasActiveAdmission
@@ -598,6 +596,7 @@ export default function ResidentPortalPage() {
               bills={bills}
               payments={payments}
               receipts={receipts}
+              fineWaivers={fineWaivers}
               onViewFinancialSummary={() => setOpenAccordion("fees")}
             />
           </AccordionSection>

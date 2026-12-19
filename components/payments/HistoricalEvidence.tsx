@@ -86,7 +86,7 @@ export default function HistoricalEvidence({ staff = false }: { staff?: boolean 
     }
   }
 
-  if (!staff && !loading && rows.length === 0 && !error) {
+  if (!staff && rows.length === 0 && !error) {
     return null;
   }
 
