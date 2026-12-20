@@ -168,7 +168,7 @@ export default function ResidentInspectionReportPage() {
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <p className="text-sm font-semibold uppercase tracking-[0.2em] text-indigo-600">
-                University Girls Hostel
+                Al Riwaaq Girls Hostel
               </p>
               <h1 className="mt-1 text-2xl font-bold text-slate-900 sm:text-3xl">
                 {inspection.inspection_number || "Room Inspection Report"}

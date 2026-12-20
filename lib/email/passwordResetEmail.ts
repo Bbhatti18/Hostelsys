@@ -23,7 +23,7 @@ export function buildPasswordResetEmail(details: PasswordResetEmailDetails) {
   const hostelName =
     details.hostelName?.trim() ||
     process.env.NEXT_PUBLIC_HOSTEL_NAME?.trim() ||
-    "University Girls Hostel";
+    "Al Riwaaq Girls Hostel";
   const greetingName = details.recipientName?.trim() || "there";
   const subject = `${hostelName} — Reset Your ${details.portalLabel} Password`;
 
@@ -46,9 +46,18 @@ export function buildPasswordResetEmail(details: PasswordResetEmailDetails) {
   <body style="margin:0;padding:24px;background:#f1f5f9;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#0f172a">
     <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f0">
       <tr>
-        <td style="padding:24px 28px;background:#4338ca;color:#ffffff">
-          <p style="margin:0;font-size:12px;letter-spacing:0.18em;text-transform:uppercase;opacity:0.85">${escapeHtml(hostelName)}</p>
-          <h1 style="margin:6px 0 0;font-size:22px;font-weight:700">Password Reset Request</h1>
+        <td style="padding:24px 28px;background:#0E432C;color:#ffffff;border-bottom:3px solid #C9A057">
+          <table role="presentation" cellpadding="0" cellspacing="0">
+            <tr>
+              <td style="padding-right:14px;vertical-align:middle">
+                <img src="https://hosteluniversity.vercel.app/logo.jpg" alt="${escapeHtml(hostelName)}" width="48" height="48" style="display:block;width:48px;height:48px;border-radius:999px;border:2px solid #C9A057;background:#FCF6F1" />
+              </td>
+              <td style="vertical-align:middle">
+                <p style="margin:0;font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:#DFC180">${escapeHtml(hostelName)}</p>
+                <h1 style="margin:5px 0 0;font-size:21px;font-weight:700;color:#FAF9F5">Password Reset Request</h1>
+              </td>
+            </tr>
+          </table>
         </td>
       </tr>
       <tr>
@@ -59,7 +68,7 @@ export function buildPasswordResetEmail(details: PasswordResetEmailDetails) {
           </p>
 
           <a href="${escapeHtml(details.resetUrl)}"
-             style="display:inline-block;padding:13px 24px;background:#4338ca;color:#ffffff;font-size:14px;font-weight:700;border-radius:12px;text-decoration:none">
+             style="display:inline-block;padding:13px 24px;background:#0E432C;color:#FAF9F5;font-size:14px;font-weight:700;border-radius:12px;text-decoration:none">
             Reset My Password
           </a>
 
@@ -67,7 +76,7 @@ export function buildPasswordResetEmail(details: PasswordResetEmailDetails) {
             If the button does not work, copy and paste this link into your browser:
           </p>
           <p style="margin:0 0 20px;font-size:12px;word-break:break-all">
-            <a href="${escapeHtml(details.resetUrl)}" style="color:#4338ca">${escapeHtml(details.resetUrl)}</a>
+            <a href="${escapeHtml(details.resetUrl)}" style="color:#0E432C">${escapeHtml(details.resetUrl)}</a>
           </p>
 
           <div style="padding:14px 16px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;font-size:12px;color:#475569;line-height:1.5">

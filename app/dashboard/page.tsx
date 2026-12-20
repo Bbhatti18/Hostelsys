@@ -216,7 +216,7 @@ export default function DashboardPage() {
                 Welcome Back 👋
               </h1>
               <p className="mt-1 text-xs text-slate-500 sm:text-sm dark:text-slate-400">
-                University Girls Hostel Management • Operations Control
+                Al Riwaaq Girls Hostel Management • Operations Control
               </p>
             </div>
 

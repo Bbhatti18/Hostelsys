@@ -64,7 +64,7 @@ export function buildMaintenanceCompletedEmail(details: MaintenanceCompletedEmai
     details.hostelName?.trim() ||
     process.env.NEXT_PUBLIC_HOSTEL_NAME?.trim() ||
     process.env.NOTIFICATION_EMAIL_FROM_NAME?.trim() ||
-    "University Girls Hostel";
+    "Al Riwaaq Girls Hostel";
 
   const subject = `${hostelName} — Maintenance Request Resolved (${details.requestNumber})`;
   const reportedLabel = formatDate(details.complaintDate);

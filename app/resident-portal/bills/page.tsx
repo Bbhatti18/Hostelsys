@@ -1055,16 +1055,23 @@ export default function ResidentBillsPage() {
         {selectedBill && (
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:rounded-3xl sm:p-6 print:border-0 print:shadow-none">
             <div className="flex flex-wrap items-start justify-between gap-4">
-              <div>
-                <p className="text-xs font-bold uppercase tracking-wider text-indigo-600">
-                  University Girls Hostel Voucher
-                </p>
-                <h2 className="mt-1 text-xl font-bold sm:text-2xl">
-                  {formatReadableBillTitle(selectedBill)}
-                </h2>
-                <p className="mt-1 text-xs text-slate-500 sm:text-sm">
-                  Ref: {selectedBill.bill_number} · Due {formatShortDate(selectedBill.due_date)}
-                </p>
+              <div className="flex items-center gap-3.5">
+                <img
+                  src="/logo.jpg"
+                  alt="Al Riwaaq Girls Hostel logo"
+                  className="h-14 w-14 shrink-0 rounded-full bg-[#FCF6F1] object-cover ring-2 ring-[#C9A057]/55"
+                />
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-wider text-[#0E432C]">
+                    Al Riwaaq Girls Hostel Voucher
+                  </p>
+                  <h2 className="mt-1 text-xl font-bold sm:text-2xl">
+                    {formatReadableBillTitle(selectedBill)}
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-500 sm:text-sm">
+                    Ref: {selectedBill.bill_number} · Due {formatShortDate(selectedBill.due_date)}
+                  </p>
+                </div>
               </div>
               <div className="flex items-center gap-2 print:hidden">
                 <button

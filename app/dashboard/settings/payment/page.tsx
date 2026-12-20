@@ -5,7 +5,7 @@ import { useState } from "react";
 export default function PaymentSettingsPage() {
   const [form, setForm] = useState({
     paymentMethod: "Bank Transfer",
-    accountTitle: "University Girls Hostel Hostel",
+    accountTitle: "Al Riwaaq Girls Hostel",
     accountNumber: "",
     bankName: "",
     iban: "",

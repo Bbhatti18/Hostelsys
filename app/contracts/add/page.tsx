@@ -240,7 +240,7 @@ export default function AddContractPage() {
   return (
     <main className="min-h-screen bg-gray-50 p-4 sm:p-6">
       <div className="mx-auto max-w-4xl rounded-xl bg-white p-4 shadow sm:p-6">
-        <p className="text-sm font-semibold uppercase tracking-[0.2em] text-indigo-600">University Girls Hostel</p>
+        <p className="text-sm font-semibold uppercase tracking-[0.2em] text-indigo-600">Al Riwaaq Girls Hostel</p>
         <h1 className="mt-2 text-2xl font-bold text-gray-800">Prepare Contract</h1>
         <p className="mt-1 text-sm text-gray-500">Admission details are authoritative. The resident signs later in their portal.</p>
 

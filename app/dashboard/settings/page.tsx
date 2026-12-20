@@ -161,7 +161,7 @@ export default function SettingsPage() {
         <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
           <div>
             <p className="text-sm uppercase tracking-widest text-blue-100">
-              University Girls Hostel Administration
+              Al Riwaaq Girls Hostel Administration
             </p>
 
             <h1 className="mt-2 text-2xl sm:text-3xl font-bold">
@@ -307,7 +307,7 @@ export default function SettingsPage() {
                 Version
               </p>
               <p className="mt-2 text-lg font-bold text-slate-900">
-                University Girls Hostel v1.0
+                Al Riwaaq Girls Hostel v1.0
               </p>
             </div>
 

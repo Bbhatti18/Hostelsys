@@ -2191,8 +2191,13 @@ function BillingContent() {
           </style>
         </head>
         <body>
-          <h1>University Girls Hostel</h1>
-          <div class="meta">Monthly Bill</div>
+          <div style="display:flex;align-items:center;gap:14px;margin-bottom:12px;">
+            <img src="${window.location.origin}/logo.jpg" alt="Al Riwaaq Girls Hostel" style="width:64px;height:64px;border-radius:999px;object-fit:cover;border:2px solid #C9A057;" />
+            <div>
+              <h1 style="margin:0;color:#0E432C;">Al Riwaaq Girls Hostel</h1>
+              <div class="meta" style="margin:2px 0 0;">Monthly Bill</div>
+            </div>
+          </div>
           <p><strong>Bill Number:</strong> ${bill.bill_number}</p>
           <p><strong>Resident:</strong> ${residentName(resident)}</p>
           <p><strong>Month:</strong> ${monthLabel(bill.billing_month)}</p>
@@ -2233,7 +2238,7 @@ function BillingContent() {
         <section className="flex flex-col gap-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:flex-row sm:items-center sm:justify-between">
           <div>
             <p className="text-sm font-semibold uppercase tracking-[0.2em] text-indigo-600">
-              University Girls Hostel
+              Al Riwaaq Girls Hostel
             </p>
 
             <h1 className="mt-2 text-3xl font-bold text-slate-900">

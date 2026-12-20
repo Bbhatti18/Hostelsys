@@ -440,13 +440,13 @@ function SidebarContent() {
             <div className="relative shrink-0">
               <img
                 src="/logo.jpg"
-                alt="Logo"
-                className="h-9 w-9 rounded-full bg-white object-cover ring-2 ring-blue-500/30"
+                alt="Al Riwaaq Girls Hostel logo"
+                className="h-9 w-9 rounded-full bg-[#FCF6F1] object-cover ring-2 ring-[#C9A057]/55"
               />
             </div>
             <div className="min-w-0 leading-tight">
-              <span className="block truncate text-sm font-bold text-white">University Girls</span>
-              <span className="block truncate text-xs font-extrabold text-blue-400">Hostel</span>
+              <span className="block truncate text-sm font-bold text-white">Al Riwaaq</span>
+              <span className="block truncate text-xs font-extrabold text-[#DFC180]">Girls Hostel</span>
             </div>
           </Link>
         </div>
@@ -471,12 +471,12 @@ function SidebarContent() {
               >
                 <img
                   src="/logo.jpg"
-                  alt="Logo"
-                  className="h-10 w-10 shrink-0 rounded-full bg-white object-cover ring-2 ring-blue-500/30 shadow-sm"
+                  alt="Al Riwaaq Girls Hostel logo"
+                  className="h-10 w-10 shrink-0 rounded-full bg-[#FCF6F1] object-cover ring-2 ring-[#C9A057]/55 shadow-sm"
                 />
                 <div className="leading-tight">
-                  <span className="block text-sm font-bold text-white">University Girls</span>
-                  <span className="block text-sm font-extrabold text-blue-400">Hostel</span>
+                  <span className="block text-sm font-bold text-white">Al Riwaaq</span>
+                  <span className="block text-sm font-extrabold text-[#DFC180]">Girls Hostel</span>
                 </div>
               </Link>
               <button
@@ -517,17 +517,17 @@ function SidebarContent() {
             <div className="relative shrink-0">
               <img
                 src="/logo.jpg"
-                alt="University Girls Hostel Logo"
-                className="h-11 w-11 rounded-full bg-white object-cover ring-2 ring-blue-500/30 shadow-md group-hover:ring-blue-400 transition-all duration-200"
+                alt="Al Riwaaq Girls Hostel Logo"
+                className="h-11 w-11 rounded-full bg-[#FCF6F1] object-cover ring-2 ring-[#C9A057]/55 shadow-md group-hover:ring-[#DFC180] transition-all duration-200"
               />
               <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full bg-emerald-500 ring-2 ring-slate-900" />
             </div>
             <div className="min-w-0">
-              <h1 className="text-base font-bold text-white tracking-tight leading-tight group-hover:text-blue-200 transition-colors">
-                University Girls
+              <h1 className="text-base font-bold text-white tracking-tight leading-tight group-hover:text-[#DFC180] transition-colors">
+                Al Riwaaq
               </h1>
-              <span className="text-sm font-extrabold text-blue-400 tracking-tight leading-none block">
-                Hostel
+              <span className="text-sm font-extrabold text-[#DFC180] tracking-tight leading-none block">
+                Girls Hostel
               </span>
               <span className="mt-1 inline-flex items-center rounded-md bg-blue-950/90 border border-blue-800/60 px-2 py-0.5 text-[9px] font-bold text-blue-300 uppercase tracking-wider">
                 Portal Management

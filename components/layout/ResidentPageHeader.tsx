@@ -28,8 +28,8 @@ export default function ResidentPageHeader({
               </svg>
               {backLabel}
             </Link>
-            <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-indigo-600">
-              University Girls Hostel
+            <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#0E432C]">
+              Al Riwaaq Girls Hostel
             </span>
           </div>
 

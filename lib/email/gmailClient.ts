@@ -48,7 +48,7 @@ export async function sendGmailEmail(input: {
   }
 
   const transporter = getPooledTransporter(user, password);
-  const fromName = text(process.env.NOTIFICATION_EMAIL_FROM_NAME) || "University Girls Hostel";
+  const fromName = text(process.env.NOTIFICATION_EMAIL_FROM_NAME) || "Al Riwaaq Girls Hostel";
 
   const mailOptions: Mail.Options = {
     from: `${fromName} <${user}>`,

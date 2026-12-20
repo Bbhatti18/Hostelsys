@@ -31,10 +31,10 @@ export default function NotFound() {
         <div className="flex flex-col items-center justify-center mb-6">
           <img
             src="/logo.jpg"
-            alt="University Girls Hostel"
-            className="h-24 w-24 rounded-full object-cover shadow-sm mb-4"
+            alt="Al Riwaaq Girls Hostel"
+            className="h-24 w-24 rounded-full bg-[#FCF6F1] object-cover ring-2 ring-[#C9A057]/60 shadow-sm mb-4"
           />
-          <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-semibold text-blue-700">
+          <span className="rounded-full bg-[#0E432C]/10 px-3 py-1 text-xs font-semibold text-[#0E432C]">
             Error 404
           </span>
           <h1 className="mt-3 text-2xl font-bold text-slate-800 sm:text-3xl">
@@ -48,7 +48,7 @@ export default function NotFound() {
         <div className="mt-6 flex flex-col gap-3">
           <Link
             href="/resident-portal"
-            className="w-full rounded-lg bg-blue-600 px-4 py-3 text-center text-sm font-medium text-white hover:bg-blue-700 transition-colors shadow-sm"
+            className="w-full rounded-lg bg-[#0E432C] px-4 py-3 text-center text-sm font-medium text-[#FAF9F5] hover:bg-[#093220] transition-colors shadow-sm"
           >
             Go to Resident Portal
           </Link>

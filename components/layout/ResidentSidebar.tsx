@@ -180,12 +180,12 @@ function ResidentPortalShellContent({ children }: { children: ReactNode }) {
         >
           <img
             src="/logo.jpg"
-            alt="University Girls Hostel Logo"
-            className="h-8 w-8 shrink-0 rounded-full bg-white object-cover ring-2 ring-indigo-500/40"
+            alt="Al Riwaaq Girls Hostel Logo"
+            className="h-8 w-8 shrink-0 rounded-full bg-[#FCF6F1] object-cover ring-2 ring-[#C9A057]/60"
           />
           <div className="min-w-0 leading-tight">
-            <span className="block truncate text-xs font-bold text-white">University Girls Hostel</span>
-            <span className="block truncate text-[11px] font-semibold text-indigo-300">{currentPageTitle}</span>
+            <span className="block truncate text-xs font-bold text-white">Al Riwaaq Girls Hostel</span>
+            <span className="block truncate text-[11px] font-semibold text-[#DFC180]">{currentPageTitle}</span>
           </div>
         </Link>
         <button
@@ -220,12 +220,12 @@ function ResidentPortalShellContent({ children }: { children: ReactNode }) {
               >
                 <img
                   src="/logo.jpg"
-                  alt="Logo"
-                  className="h-9 w-9 shrink-0 rounded-full bg-white object-cover ring-2 ring-indigo-500/40"
+                  alt="Al Riwaaq Girls Hostel logo"
+                  className="h-9 w-9 shrink-0 rounded-full bg-[#FCF6F1] object-cover ring-2 ring-[#C9A057]/60"
                 />
                 <div className="min-w-0 leading-tight">
-                  <span className="block truncate text-sm font-bold text-white">University Girls Hostel</span>
-                  <span className="block text-xs font-semibold text-indigo-300">Resident Portal</span>
+                  <span className="block truncate text-sm font-bold text-white">Al Riwaaq Girls Hostel</span>
+                  <span className="block text-xs font-semibold text-[#DFC180]">Resident Portal</span>
                 </div>
               </Link>
               <button
@@ -272,14 +272,14 @@ function ResidentPortalShellContent({ children }: { children: ReactNode }) {
             <Link href="/resident-portal" className="group flex items-center gap-3 focus:outline-none">
               <img
                 src="/logo.jpg"
-                alt="University Girls Hostel Logo"
-                className="h-10 w-10 shrink-0 rounded-full bg-white object-cover ring-2 ring-indigo-500/40"
+                alt="Al Riwaaq Girls Hostel Logo"
+                className="h-10 w-10 shrink-0 rounded-full bg-[#FCF6F1] object-cover ring-2 ring-[#C9A057]/60"
               />
               <div className="min-w-0">
-                <p className="truncate text-sm font-bold leading-tight text-white group-hover:text-indigo-200">
-                  University Girls
+                <p className="truncate text-sm font-bold leading-tight text-white group-hover:text-[#DFC180]">
+                  Al Riwaaq
                 </p>
-                <p className="text-xs font-bold text-indigo-400">Hostel Portal</p>
+                <p className="text-xs font-bold text-[#DFC180]">Girls Hostel</p>
               </div>
             </Link>
           </div>

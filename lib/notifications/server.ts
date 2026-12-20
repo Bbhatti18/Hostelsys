@@ -163,7 +163,7 @@ async function resolveBill(entityId: string) {
   const resident = await loadResident(text(bill.resident_id));
   const components = [Number(bill.rent_amount) > 0 ? "Rent" : "", Number(bill.electricity_amount) > 0 ? "Electricity" : "", Number(bill.ac_amount) > 0 ? "AC" : "", Number(bill.other_amount) > 0 ? "Other" : ""].filter(Boolean).join(", ") || "Monthly bill";
   const values = [text(resident.full_name) || "Resident", text(bill.bill_number) || entityId, displayDate(bill.billing_month), money(bill.total_amount), components, displayDate(bill.due_date), money(bill.balance_amount)];
-  const hostelName = text(process.env.NEXT_PUBLIC_HOSTEL_NAME || process.env.NOTIFICATION_EMAIL_FROM_NAME) || "University Girls Hostel";
+  const hostelName = text(process.env.NEXT_PUBLIC_HOSTEL_NAME || process.env.NOTIFICATION_EMAIL_FROM_NAME) || "Al Riwaaq Girls Hostel";
   const billEmail = buildBillApprovalEmail({
     residentName: values[0],
     billNumber: values[1],

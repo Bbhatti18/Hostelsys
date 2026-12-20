@@ -3,7 +3,7 @@ import AppShell from "@/components/layout/AppShell";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "University Girls Hostel",
+  title: "Al Riwaaq Girls Hostel",
   description: "Professional Hostel Management System",
   icons: {
     icon: [

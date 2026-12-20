@@ -211,7 +211,7 @@ export default function EditContractPage() {
   return (
     <div className="min-h-screen bg-gray-50 p-4 sm:p-6">
       <div className="mx-auto max-w-4xl rounded-xl bg-white p-4 shadow sm:p-6">
-        <p className="text-sm font-semibold uppercase tracking-[0.2em] text-indigo-600">University Girls Hostel</p>
+        <p className="text-sm font-semibold uppercase tracking-[0.2em] text-indigo-600">Al Riwaaq Girls Hostel</p>
         <h1 className="mt-2 text-2xl font-bold text-gray-800">Edit Contract</h1>
         <p className="mt-1 break-all text-sm text-gray-500">Update contract ID: {contractId}</p>
         <p className="mt-2 text-sm text-amber-700">Admission terms, resident identity, signature state, and activation status are locked. Activate only from Admissions after all readiness checks pass.</p>

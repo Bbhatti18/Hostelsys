@@ -3,7 +3,7 @@ import { type ReactNode } from "react";
 import ResidentPortalShell from "@/components/layout/ResidentSidebar";
 
 export const metadata: Metadata = {
-  title: "Resident Portal | University Girls Hostel",
+  title: "Resident Portal | Al Riwaaq Girls Hostel",
   description: "Resident portal for bills, payments, room details, contracts, notices, and requests.",
 };
 

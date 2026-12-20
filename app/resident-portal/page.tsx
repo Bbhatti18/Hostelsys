@@ -281,11 +281,11 @@ export default function ResidentPortalPage() {
             <div className="flex flex-col items-center justify-center text-center">
               <img
                 src="/logo.jpg"
-                alt="Logo"
-                className="mb-4 h-16 w-16 rounded-full object-cover shadow-sm"
+                alt="Al Riwaaq Girls Hostel logo"
+                className="mb-4 h-16 w-16 rounded-full bg-[#FCF6F1] object-cover ring-2 ring-[#C9A057]/60 shadow-sm"
               />
-              <p className="text-xs font-bold uppercase tracking-[0.18em] text-indigo-600">
-                University Girls Hostel
+              <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#0E432C]">
+                Al Riwaaq Girls Hostel
               </p>
               <h1 className="mt-2 text-2xl font-bold text-slate-900">Resident Portal</h1>
               <p className="mt-2 text-sm text-slate-500">
@@ -337,13 +337,19 @@ export default function ResidentPortalPage() {
         {/* 1. Simple Top Summary Strip */}
         <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6">
           <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-            <div className="min-w-0">
-              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-indigo-600">
-                University Girls Hostel
-              </p>
-              <h1 className="mt-1 text-xl font-bold text-slate-900 sm:text-2xl">
-                Welcome, {residentName(resident)}
-              </h1>
+            <div className="flex min-w-0 items-center gap-3.5">
+              <img
+                src="/logo.jpg"
+                alt="Al Riwaaq Girls Hostel logo"
+                className="hidden h-14 w-14 shrink-0 rounded-full bg-[#FCF6F1] object-cover ring-2 ring-[#C9A057]/55 sm:block"
+              />
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#0E432C]">
+                  Al Riwaaq Girls Hostel
+                </p>
+                <h1 className="mt-1 text-xl font-bold text-slate-900 sm:text-2xl">
+                  Welcome, {residentName(resident)}
+                </h1>
               <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-600 sm:text-sm">
                 <span className="rounded-lg bg-slate-100 px-2 py-0.5">
                   Room: <strong className="text-slate-900">{roomName(room)}</strong>
@@ -365,6 +371,7 @@ export default function ResidentPortalPage() {
                   />
                   {hasActiveAdmission ? "Active Resident" : "Pending Admission"}
                 </span>
+              </div>
               </div>
             </div>
 

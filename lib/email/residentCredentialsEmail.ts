@@ -27,7 +27,7 @@ export function buildResidentCredentialsEmail(
   const hostelName =
     details.hostelName?.trim() ||
     process.env.NEXT_PUBLIC_HOSTEL_NAME?.trim() ||
-    "University Girls Hostel";
+    "Al Riwaaq Girls Hostel";
   const actionLabel = details.isReset
     ? "Your Resident Portal password has been reset"
     : "Your Resident Portal account has been created";

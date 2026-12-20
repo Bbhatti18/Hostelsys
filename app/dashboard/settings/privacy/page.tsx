@@ -45,7 +45,7 @@ export default function PrivacySettingsPage() {
 
           <p className="mt-2 text-slate-200">
             Configure privacy, data protection and user security settings
-            for University Girls Hostel Hostel Management System.
+            for Al Riwaaq Girls Hostel Management System.
           </p>
 
         </div>
@@ -144,7 +144,7 @@ export default function PrivacySettingsPage() {
           </h2>
 
           <p className="mt-2 text-sm text-slate-500">
-            Enable or disable privacy features for your University Girls Hostel system.
+            Enable or disable privacy features for your Al Riwaaq Girls Hostel system.
           </p>
 
           <div className="mt-6 grid gap-4 md:grid-cols-2">
@@ -189,7 +189,7 @@ export default function PrivacySettingsPage() {
             </h2>
 
             <p className="mt-2 text-sm text-slate-500">
-              Current privacy and security status for University Girls Hostel.
+              Current privacy and security status for Al Riwaaq Girls Hostel.
             </p>
 
             <div className="mt-6 space-y-4">
@@ -302,7 +302,7 @@ export default function PrivacySettingsPage() {
 
               <p className="mt-2 text-sm text-slate-500">
                 Manage privacy protection, security policies and data access
-                across the University Girls Hostel system.
+                across the Al Riwaaq Girls Hostel system.
               </p>
 
             </div>

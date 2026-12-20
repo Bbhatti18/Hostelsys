@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import RevenueModule from "@/components/revenue/RevenueModule";
 
 export const metadata: Metadata = {
-  title: "Revenue Analytics | University Girls Hostel",
+  title: "Revenue Analytics | Al Riwaaq Girls Hostel",
   description: "Monthly revenue analytics, collections, outstanding dues, and financial breakdowns.",
 };
 

@@ -1,5 +1,7 @@
 import "server-only";
 
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 
 export type ResidentReceiptPdfData = {
@@ -27,6 +29,11 @@ export type ResidentReceiptPdfData = {
 const PAGE_WIDTH = 595.28;
 const PAGE_HEIGHT = 841.89;
 
+const EMERALD = rgb(0.055, 0.263, 0.173); // #0E432C
+const GOLD = rgb(0.788, 0.627, 0.341); // #C9A057
+const IVORY = rgb(0.98, 0.976, 0.961); // #FAF9F5
+const SLATE = rgb(0.39, 0.45, 0.55);
+
 function formatAmount(value: number) {
   return `PKR ${new Intl.NumberFormat("en-PK", { maximumFractionDigits: 2 }).format(value || 0)}`;
 }
@@ -48,52 +55,74 @@ function fitText(value: string, font: PDFFont, size: number, maxWidth: number) {
 }
 
 function drawDetail(page: PDFPage, font: PDFFont, bold: PDFFont, label: string, value: string, x: number, y: number, width: number) {
-  page.drawText(label.toUpperCase(), { x, y, size: 8, font: bold, color: rgb(0.39, 0.45, 0.55) });
+  page.drawText(label.toUpperCase(), { x, y, size: 8, font: bold, color: SLATE });
   page.drawText(fitText(value || "—", font, 11, width), { x, y: y - 17, size: 11, font, color: rgb(0.08, 0.12, 0.2) });
 }
 
-async function embedLogo(pdf: PDFDocument, logoUrl: string) {
+async function embedLocalLogo(pdf: PDFDocument) {
   try {
-    const url = new URL(logoUrl);
-    if (!['http:', 'https:'].includes(url.protocol)) return null;
-    const response = await fetch(url, { cache: "no-store" });
-    if (!response.ok) return null;
-    const contentLength = Number(response.headers.get("content-length") || 0);
-    if (contentLength > 2_000_000) return null;
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.byteLength > 2_000_000) return null;
-    const type = response.headers.get("content-type")?.toLowerCase() ?? "";
-    return type.includes("png") || url.pathname.toLowerCase().endsWith(".png")
-      ? await pdf.embedPng(bytes)
-      : await pdf.embedJpg(bytes);
+    const localPath = path.join(process.cwd(), "public", "logo.jpg");
+    const bytes = await readFile(localPath);
+    return await pdf.embedJpg(bytes);
   } catch {
     return null;
   }
 }
 
+async function embedLogo(pdf: PDFDocument, logoUrl?: string) {
+  if (logoUrl) {
+    try {
+      const url = new URL(logoUrl);
+      if (["http:", "https:"].includes(url.protocol)) {
+        const response = await fetch(url, { cache: "no-store" });
+        if (response.ok) {
+          const contentLength = Number(response.headers.get("content-length") || 0);
+          if (contentLength <= 2_000_000) {
+            const bytes = new Uint8Array(await response.arrayBuffer());
+            if (bytes.byteLength <= 2_000_000) {
+              const type = response.headers.get("content-type")?.toLowerCase() ?? "";
+              return type.includes("png") || url.pathname.toLowerCase().endsWith(".png")
+                ? await pdf.embedPng(bytes)
+                : await pdf.embedJpg(bytes);
+            }
+          }
+        }
+      }
+    } catch {
+      // Fall through to bundled logo.
+    }
+  }
+  return embedLocalLogo(pdf);
+}
+
 export async function createResidentReceiptPdf(data: ResidentReceiptPdfData) {
+  const hostelName = data.hostelName || "Al Riwaaq Girls Hostel";
   const pdf = await PDFDocument.create();
-  pdf.setTitle(`${data.hostelName} receipt ${data.receiptNumber}`);
-  pdf.setAuthor(data.hostelName);
+  pdf.setTitle(`${hostelName} receipt ${data.receiptNumber}`);
+  pdf.setAuthor(hostelName);
   pdf.setSubject("Resident payment receipt");
   const page = pdf.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
-  const logo = data.logoUrl ? await embedLogo(pdf, data.logoUrl) : null;
+  const logo = await embedLogo(pdf, data.logoUrl);
 
-  page.drawRectangle({ x: 0, y: PAGE_HEIGHT - 168, width: PAGE_WIDTH, height: 168, color: rgb(0.18, 0.14, 0.45) });
+  page.drawRectangle({ x: 0, y: PAGE_HEIGHT - 168, width: PAGE_WIDTH, height: 168, color: EMERALD });
+  page.drawRectangle({ x: 0, y: PAGE_HEIGHT - 172, width: PAGE_WIDTH, height: 4, color: GOLD });
   if (logo) {
-    const scale = Math.min(70 / logo.width, 56 / logo.height);
-    page.drawImage(logo, { x: 42, y: PAGE_HEIGHT - 102, width: logo.width * scale, height: logo.height * scale });
+    const scale = Math.min(68 / logo.width, 68 / logo.height);
+    const drawW = logo.width * scale;
+    const drawH = logo.height * scale;
+    page.drawRectangle({ x: 40, y: PAGE_HEIGHT - 108, width: drawW + 6, height: drawH + 6, color: IVORY });
+    page.drawImage(logo, { x: 43, y: PAGE_HEIGHT - 105, width: drawW, height: drawH });
   }
-  const headingX = logo ? 130 : 42;
-  page.drawText(fitText(data.hostelName || "StayHub", bold, 22, 370), { x: headingX, y: PAGE_HEIGHT - 65, size: 22, font: bold, color: rgb(1, 1, 1) });
-  page.drawText("PAYMENT RECEIPT", { x: headingX, y: PAGE_HEIGHT - 91, size: 10, font: bold, color: rgb(0.78, 0.76, 0.96) });
-  page.drawText(`Receipt # ${data.receiptNumber}`, { x: 42, y: PAGE_HEIGHT - 133, size: 11, font, color: rgb(1, 1, 1) });
-  page.drawText(`Generated ${formatDate(new Date().toISOString())}`, { x: 350, y: PAGE_HEIGHT - 133, size: 9, font, color: rgb(0.88, 0.87, 0.98) });
+  const headingX = logo ? 132 : 42;
+  page.drawText(fitText(hostelName, bold, 22, 370), { x: headingX, y: PAGE_HEIGHT - 64, size: 22, font: bold, color: rgb(1, 1, 1) });
+  page.drawText("PAYMENT RECEIPT", { x: headingX, y: PAGE_HEIGHT - 89, size: 10, font: bold, color: rgb(0.9, 0.8, 0.56) });
+  page.drawText(`Receipt # ${data.receiptNumber}`, { x: 42, y: PAGE_HEIGHT - 137, size: 11, font, color: rgb(1, 1, 1) });
+  page.drawText(`Generated ${formatDate(new Date().toISOString())}`, { x: 350, y: PAGE_HEIGHT - 137, size: 9, font, color: rgb(0.86, 0.91, 0.88) });
 
-  let y = PAGE_HEIGHT - 215;
-  page.drawText("RESIDENT & ALLOCATION", { x: 42, y, size: 10, font: bold, color: rgb(0.18, 0.14, 0.45) });
+  let y = PAGE_HEIGHT - 218;
+  page.drawText("RESIDENT & ALLOCATION", { x: 42, y, size: 10, font: bold, color: EMERALD });
   y -= 30;
   drawDetail(page, font, bold, "Resident", data.residentName, 42, y, 235);
   drawDetail(page, font, bold, "Resident ID", data.residentId, 312, y, 240);
@@ -102,8 +131,8 @@ export async function createResidentReceiptPdf(data: ResidentReceiptPdfData) {
   drawDetail(page, font, bold, "Bed", data.bed, 312, y, 240);
 
   y -= 82;
-  page.drawLine({ start: { x: 42, y: y + 25 }, end: { x: 553, y: y + 25 }, thickness: 1, color: rgb(0.88, 0.9, 0.93) });
-  page.drawText("PAYMENT DETAILS", { x: 42, y, size: 10, font: bold, color: rgb(0.18, 0.14, 0.45) });
+  page.drawLine({ start: { x: 42, y: y + 25 }, end: { x: 553, y: y + 25 }, thickness: 1, color: rgb(0.88, 0.9, 0.9) });
+  page.drawText("PAYMENT DETAILS", { x: 42, y, size: 10, font: bold, color: EMERALD });
   y -= 30;
   drawDetail(page, font, bold, "Payment date", formatDate(data.paymentDate), 42, y, 235);
   drawDetail(page, font, bold, "Invoice / bill", data.billReference, 312, y, 240);
@@ -116,21 +145,21 @@ export async function createResidentReceiptPdf(data: ResidentReceiptPdfData) {
     page.drawText(`Other allocated obligations: ${formatAmount(data.amount - data.lateFeeAmount)}`, { x: 42, y: y + 14, size: 10, font });
     y -= 35;
   }
-  page.drawRectangle({ x: 42, y: y - 25, width: 511, height: 64, color: rgb(0.94, 0.95, 1) });
-  page.drawText("AMOUNT PAID", { x: 60, y: y + 12, size: 9, font: bold, color: rgb(0.39, 0.45, 0.55) });
-  page.drawText(formatAmount(data.amount), { x: 60, y: y - 12, size: 20, font: bold, color: rgb(0.18, 0.14, 0.45) });
+  page.drawRectangle({ x: 42, y: y - 25, width: 511, height: 64, color: IVORY, borderColor: GOLD, borderWidth: 1 });
+  page.drawText("AMOUNT PAID", { x: 60, y: y + 12, size: 9, font: bold, color: SLATE });
+  page.drawText(formatAmount(data.amount), { x: 60, y: y - 12, size: 20, font: bold, color: EMERALD });
   page.drawText(data.paymentStatus.toUpperCase(), { x: 455, y: y - 6, size: 10, font: bold, color: rgb(0.05, 0.55, 0.35) });
 
   y -= 90;
-  page.drawText("VERIFICATION", { x: 42, y, size: 10, font: bold, color: rgb(0.18, 0.14, 0.45) });
+  page.drawText("VERIFICATION", { x: 42, y, size: 10, font: bold, color: EMERALD });
   y -= 30;
   drawDetail(page, font, bold, "Verified by", data.verifiedBy, 42, y, 235);
   drawDetail(page, font, bold, "Verified at", data.verifiedAt ? formatDate(data.verifiedAt) : "Recorded as paid", 312, y, 240);
 
   const contact = [data.hostelAddress, data.hostelContact, data.hostelEmail].filter(Boolean).join(" | ");
-  page.drawLine({ start: { x: 42, y: 66 }, end: { x: 553, y: 66 }, thickness: 1, color: rgb(0.88, 0.9, 0.93) });
-  page.drawText("This computer-generated receipt confirms the payment recorded in StayHub.", { x: 42, y: 46, size: 8, font, color: rgb(0.39, 0.45, 0.55) });
-  if (contact) page.drawText(fitText(contact, font, 8, 511), { x: 42, y: 31, size: 8, font, color: rgb(0.39, 0.45, 0.55) });
+  page.drawLine({ start: { x: 42, y: 66 }, end: { x: 553, y: 66 }, thickness: 1, color: rgb(0.88, 0.9, 0.9) });
+  page.drawText(`This computer-generated receipt confirms the payment recorded by ${hostelName}.`, { x: 42, y: 46, size: 8, font, color: SLATE });
+  if (contact) page.drawText(fitText(contact, font, 8, 511), { x: 42, y: 31, size: 8, font, color: SLATE });
 
   return pdf.save();
 }

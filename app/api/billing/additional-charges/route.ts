@@ -34,7 +34,7 @@ function portalUrl() {
 }
 
 function hostelName() {
-  return text(process.env.NEXT_PUBLIC_HOSTEL_NAME) || "University Girls Hostel";
+  return text(process.env.NEXT_PUBLIC_HOSTEL_NAME) || "Al Riwaaq Girls Hostel";
 }
 
 function monthEndDate(billingMonth: string) {
