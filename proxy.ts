@@ -159,6 +159,7 @@ export async function proxy(request: NextRequest) {
   const response = NextResponse.next();
 
   if (
+    pathname === "/" ||
     pathname === loginPath ||
     pathname === "/admin123" ||
     pathname === residentPasswordSetupPath ||
@@ -210,6 +211,6 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|mp4|webm|ogg|woff2|css|js|map|txt|json|xml)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|mp4|webm|ogg|woff2|css|js|map|txt|json|xml|webmanifest)$).*)",
   ],
 };

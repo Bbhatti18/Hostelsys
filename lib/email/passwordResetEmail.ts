@@ -1,6 +1,7 @@
 import "server-only";
 
 import { sendTransactionalEmail } from "@/lib/email/resendClient";
+import { SITE_URL } from "@/lib/site";
 
 export type PasswordResetEmailDetails = {
   recipientName?: string;
@@ -41,6 +42,13 @@ export function buildPasswordResetEmail(details: PasswordResetEmailDetails) {
     hostelName,
   ].join("\n");
 
+  let logoUrl = `${SITE_URL}/logo.jpg`;
+  try {
+    logoUrl = `${new URL(details.resetUrl).origin}/logo.jpg`;
+  } catch {
+    // Keep canonical logo URL fallback
+  }
+
   const html = `<!doctype html>
 <html lang="en">
   <body style="margin:0;padding:24px;background:#f1f5f9;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#0f172a">
@@ -50,7 +58,7 @@ export function buildPasswordResetEmail(details: PasswordResetEmailDetails) {
           <table role="presentation" cellpadding="0" cellspacing="0">
             <tr>
               <td style="padding-right:14px;vertical-align:middle">
-                <img src="https://hosteluniversity.vercel.app/logo.jpg" alt="${escapeHtml(hostelName)}" width="48" height="48" style="display:block;width:48px;height:48px;border-radius:999px;border:2px solid #C9A057;background:#FCF6F1" />
+                <img src="${escapeHtml(logoUrl)}" alt="${escapeHtml(hostelName)}" width="48" height="48" style="display:block;width:48px;height:48px;border-radius:999px;border:2px solid #C9A057;background:#FCF6F1" />
               </td>
               <td style="vertical-align:middle">
                 <p style="margin:0;font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:#DFC180">${escapeHtml(hostelName)}</p>

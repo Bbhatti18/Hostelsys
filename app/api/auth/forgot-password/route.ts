@@ -3,6 +3,7 @@ import { normalizeIdentityEmail } from "@/lib/identity";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { emailSenderConfigured } from "@/lib/email/resendClient";
 import { sendPasswordResetEmail } from "@/lib/email/passwordResetEmail";
+import { SITE_URL } from "@/lib/site";
 
 const COOLDOWN_MS = 30_000;
 const recentRequests = new Map<string, number>();
@@ -37,7 +38,7 @@ function resolveSiteOrigin(request: NextRequest) {
     // Fall through to canonical production origin
   }
 
-  return "https://hosteluniversity.vercel.app";
+  return SITE_URL;
 }
 
 function isCoolingDown(key: string) {

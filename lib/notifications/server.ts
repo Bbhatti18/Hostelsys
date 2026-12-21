@@ -5,6 +5,7 @@ import { buildBillApprovalEmail } from "@/lib/email/billApprovalEmail";
 import { gmailSenderConfigured } from "@/lib/email/gmailClient";
 import { sendTransactionalEmail } from "@/lib/email/resendClient";
 import { securityDepositAdmissionId } from "@/lib/paymentReceiptPurpose";
+import { SITE_URL } from "@/lib/site";
 import type { NotificationChannel, NotificationEventType, NotificationRequestOptions, NotificationRequestResult } from "@/lib/notifications/types";
 
 type Row = Record<string, unknown>;
@@ -66,8 +67,9 @@ function displayDate(value: unknown) {
 function siteUrl() {
   const envUrl = text(process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || process.env.SITE_URL || "");
   if (envUrl) return envUrl.replace(/\/$/, "");
-  if (process.env.VERCEL_URL) return `https://${process.env.VERCEL_URL}`.replace(/\/$/, "");
-  return "";
+  const vercelProd = text(process.env.VERCEL_PROJECT_PRODUCTION_URL || "");
+  if (vercelProd) return `https://${vercelProd.replace(/^https?:\/\//i, "").replace(/\/$/, "")}`;
+  return SITE_URL;
 }
 
 function portalUrl(path = "") {
